@@ -274,7 +274,18 @@ export class ProductService {
     }
 
     if (updateProductDto.title) {
-      updateData.slug = generateSlug(updateProductDto.title);
+      const slug = generateSlug(updateProductDto.title);
+      if (slug !== oldProduct.slug) {
+        // Same rule as create: titles (and so slugs) are unique.
+        const taken = await this.productModel.exists({
+          slug,
+          _id: { $ne: oldProduct._id },
+        });
+        if (taken) {
+          throw new ConflictException('Product with this title already exists');
+        }
+      }
+      updateData.slug = slug;
     }
 
     // Stock lives in the inventory record; it is applied below through
