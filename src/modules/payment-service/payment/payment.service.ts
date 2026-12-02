@@ -19,7 +19,7 @@ import {
   PaymentMethod,
   PaymentStatus,
 } from 'src/common/interface';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { WalletBalanceType } from '../wallet/interface/wallet.interface';
 import { WalletService } from '../wallet/wallet.service';
@@ -344,26 +344,28 @@ export class PaymentService {
     query: PaymentQueryOptions,
   ): Promise<IPaginatedResponse<PaymentDocument>> {
     const paginateQueries = pick(query, paginateOptions);
-    const { searchTerm, startDate, endDate, ...remainingFilters } = query;
+    const { searchTerm, startDate, endDate } = query;
 
     const filterQuery: FilterQuery<PaymentDocument> = {};
 
     if (searchTerm) {
+      const term = escapeRegex(searchTerm);
       filterQuery['$or'] = paymentSearchableFields.map((field) => ({
-        [field]: { $regex: searchTerm, $options: 'i' },
+        [field]: { $regex: term, $options: 'i' },
       }));
     }
 
+    // Explicit whitelist: never spread pagination/sort keys into the filter.
     const andConditions: FilterQuery<PaymentDocument>[] = [];
-
-    if (Object.keys(remainingFilters).length) {
-      Object.entries(remainingFilters).forEach(([key, value]) => {
-        if (key === 'orderId') {
-          andConditions.push({ [key]: new Types.ObjectId(value as string) });
-        } else {
-          andConditions.push({ [key]: value });
-        }
-      });
+    if (query.status) andConditions.push({ status: query.status });
+    if (query.paymentMethod) {
+      andConditions.push({ paymentMethod: query.paymentMethod });
+    }
+    if (query.transactionId) {
+      andConditions.push({ transactionId: query.transactionId });
+    }
+    if (query.orderId && Types.ObjectId.isValid(query.orderId)) {
+      andConditions.push({ orderId: new Types.ObjectId(query.orderId) });
     }
 
     if (startDate && endDate) {
