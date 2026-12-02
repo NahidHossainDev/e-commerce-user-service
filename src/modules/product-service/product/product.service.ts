@@ -93,8 +93,17 @@ export class ProductService {
 
       const normalizedPrice = this.normalizePrice(createProductDto.price);
 
+      // Give every variant a SKU up front so the product and its inventory
+      // record use the same variant key.
+      const variants = (createProductDto.variants || []).map((v, i) => ({
+        ...v,
+        sku: v.sku || this.defaultVariantSku(sku, v.name, i),
+        stock: v.stock ?? 0,
+      }));
+
       const product = new this.productModel({
         ...createProductDto,
+        variants,
         price: normalizedPrice,
         media: cleanMedia,
         slug,
@@ -112,13 +121,10 @@ export class ProductService {
           sku: savedProduct.sku,
           stockQuantity: createProductDto.stock || 0,
           lowStockThreshold: 5,
-          variantStock:
-            createProductDto.variants?.map((v) => ({
-              variantSku:
-                v.sku ||
-                `${savedProduct.sku}-${v.name.substring(0, 3).toUpperCase()}`,
-              stockQuantity: 0,
-            })) || [],
+          variantStock: variants.map((v) => ({
+            variantSku: v.sku,
+            stockQuantity: v.stock,
+          })),
         },
         session,
       );
@@ -403,6 +409,11 @@ export class ProductService {
       throw new NotFoundException('Product not found or not deleted');
     }
     return product;
+  }
+
+  /** `<PRODUCTSKU>-<NAM>-<n>`: position keeps same-prefix names unique. */
+  private defaultVariantSku(productSku: string, name: string, index: number) {
+    return `${productSku}-${name.substring(0, 3).toUpperCase()}-${index + 1}`;
   }
 
   async bulkUpdateStatus(ids: string[], status: ProductStatus): Promise<any> {
