@@ -39,7 +39,7 @@ export class CreateProfileDto {
 export class CreateRoleDto {
   @IsEnum(UserRole)
   @ApiProperty({ type: String, example: UserRole.CUSTOMER })
-  type: string;
+  type: UserRole;
 }
 
 export class CreateUserDto {
@@ -103,7 +103,7 @@ export class CreateUserDto {
     type: String,
     example: UserRole.CUSTOMER,
   })
-  primaryRole?: string;
+  primaryRole?: UserRole;
 
   @ApiProperty({
     type: CreateProfileDto,
