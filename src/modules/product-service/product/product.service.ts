@@ -35,6 +35,13 @@ import {
   ProductStatus,
 } from './schemas/product.schema';
 
+/** Statuses a public (storefront) request is allowed to see. */
+const PUBLIC_PRODUCT_STATUSES: ProductStatus[] = [
+  ProductStatus.ACTIVE,
+  ProductStatus.OUT_OF_STOCK,
+  ProductStatus.COMING_SOON,
+];
+
 @Injectable()
 export class ProductService {
   constructor(
@@ -430,6 +437,7 @@ export class ProductService {
       .find({
         _id: { $in: objectIds },
         isDeleted: false,
+        status: { $in: PUBLIC_PRODUCT_STATUSES },
       })
       .select('-vendorId -isDeleted -deletedAt -lastStockSyncAt -__v')
       .populate(['categoryId', 'brandId', 'subCategoryIds'])
@@ -461,9 +469,13 @@ export class ProductService {
 
     if (isPublic) {
       filter.isDeleted = false;
-      filter.status = query.status
-        ? (query.status as ProductStatus)
-        : ProductStatus.ACTIVE;
+      // Customers may narrow to another storefront-visible status, never to
+      // DRAFT/INACTIVE/ARCHIVED/BLOCKED etc.
+      filter.status =
+        query.status &&
+        PUBLIC_PRODUCT_STATUSES.includes(query.status as ProductStatus)
+          ? (query.status as ProductStatus)
+          : ProductStatus.ACTIVE;
     } else {
       if (query.status) {
         filter.status = query.status as ProductStatus;
