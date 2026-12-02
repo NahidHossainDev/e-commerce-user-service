@@ -88,6 +88,20 @@ export class ProductService implements OnModuleInit {
         `isNew → isNewArrival migration failed: ${(err as Error).message}`,
       );
     }
+
+    // Older databases hold a title-only text index (from a since-removed
+    // `text: true` on title). MongoDB allows one text index per collection, so
+    // drop it and build the declared title/keywords/tags one.
+    try {
+      const indexes = await this.productModel.collection.indexes();
+      if (indexes.some((i) => i.name === 'title_text')) {
+        await this.productModel.collection.dropIndex('title_text');
+        await this.productModel.createIndexes();
+        this.logger.log('Replaced the title_text index with the products text index');
+      }
+    } catch (err) {
+      this.logger.warn(`Text index migration failed: ${(err as Error).message}`);
+    }
   }
 
   async create(createProductDto: CreateProductDto): Promise<ProductDocument> {

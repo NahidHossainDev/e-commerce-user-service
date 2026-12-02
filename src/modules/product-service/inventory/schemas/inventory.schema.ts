@@ -10,7 +10,6 @@ export class ProductInventory {
     ref: 'Product',
     required: true,
     unique: true,
-    index: true,
   })
   productId: Types.ObjectId;
 
@@ -67,5 +66,4 @@ export class ProductInventory {
 export const ProductInventorySchema =
   SchemaFactory.createForClass(ProductInventory);
 
-ProductInventorySchema.index({ sku: 1 });
-ProductInventorySchema.index({ productId: 1 }, { unique: true });
+// sku and productId are indexed by `unique: true` on their @Prop.

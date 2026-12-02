@@ -91,7 +91,7 @@ export class OrderShippingAddress {
 
 @Schema({ timestamps: true, collection: 'orders' })
 export class Order {
-  @Prop({ required: true, unique: true, index: true })
+  @Prop({ required: true, unique: true })
   orderId: string; // Human readable ID like #ORD-12345
 
   @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
@@ -151,4 +151,3 @@ export class Order {
 
 export const OrderSchema = SchemaFactory.createForClass(Order);
 OrderSchema.index({ createdAt: -1 });
-OrderSchema.index({ orderId: 1 }, { unique: true });
