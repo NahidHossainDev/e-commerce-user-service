@@ -78,8 +78,13 @@ export class PaymentService {
     }
   }
 
-  async verifyPayment(transactionId: string): Promise<PaymentDocument> {
-    const payment = await this.paymentModel.findOne({ transactionId });
+  async verifyPayment(
+    transactionId: string,
+    userId?: string,
+  ): Promise<PaymentDocument> {
+    const filter: FilterQuery<PaymentDocument> = { transactionId };
+    if (userId) filter.userId = new Types.ObjectId(userId);
+    const payment = await this.paymentModel.findOne(filter);
     if (!payment) {
       throw new NotFoundException('Payment transaction not found');
     }
@@ -177,6 +182,41 @@ export class PaymentService {
         'Failed to process payment failure: ' + error.message,
       );
     }
+  }
+
+  /**
+   * Simulator flow used by the storefront `/pay/[method]/[transactionId]` page.
+   * Only the payment owner can settle it, and only while it is PENDING.
+   */
+  async simulatePayment(
+    transactionId: string,
+    userId: string,
+    opts: { success: boolean; gatewayTransactionId?: string; reason?: string },
+  ): Promise<PaymentDocument> {
+    const payment = await this.paymentModel.findOne({
+      transactionId,
+      userId: new Types.ObjectId(userId),
+    });
+    if (!payment) {
+      throw new NotFoundException('Payment transaction not found');
+    }
+    if (payment.status !== PaymentStatus.PENDING) {
+      throw new BadRequestException(
+        `Payment is already ${payment.status}; it can no longer be simulated`,
+      );
+    }
+    if (opts.success) {
+      return this.processPaymentSuccess(transactionId, {
+        gatewayTransactionId:
+          opts.gatewayTransactionId || `SIM_TXN_${Date.now()}`,
+        status: 'SUCCESS',
+        simulated: true,
+      });
+    }
+    return this.processPaymentFailure(
+      transactionId,
+      opts.reason || 'Payment cancelled or declined by user',
+    );
   }
 
   async handleSSLCommerzCallback(payload: Record<string, any>): Promise<void> {
