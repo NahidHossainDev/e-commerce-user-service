@@ -1,5 +1,9 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import {
+  Order,
+  OrderSchema,
+} from 'src/modules/order-service/order/schemas/order.schema';
 import { Brand, BrandSchema } from '../brand/schemas/brand.schema';
 import { Product, ProductSchema } from '../product/schemas/product.schema';
 import { ReviewController } from './review.controller';
@@ -17,6 +21,7 @@ import { Review, ReviewSchema } from './schemas/review.schema';
       { name: RatingSummary.name, schema: RatingSummarySchema },
       { name: Product.name, schema: ProductSchema },
       { name: Brand.name, schema: BrandSchema },
+      { name: Order.name, schema: OrderSchema },
     ]),
   ],
   controllers: [ReviewController],

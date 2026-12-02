@@ -22,6 +22,9 @@ export class ReviewResponseDto {
   @ApiProperty({ example: '64b1f2c3d4e5f6a7b8c9d034' })
   user: any;
 
+  @ApiProperty({ example: 'Worth the price', required: false })
+  title?: string;
+
   @ApiProperty({ example: 'Great product, highly recommend!' })
   comment: string;
 

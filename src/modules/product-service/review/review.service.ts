@@ -15,6 +15,11 @@ import {
   reviewFilterableFields,
   reviewSearchableFields,
 } from './review.constants';
+import { OrderStatus } from 'src/common/interface';
+import {
+  Order,
+  OrderDocument,
+} from 'src/modules/order-service/order/schemas/order.schema';
 import { Brand, BrandDocument } from '../brand/schemas/brand.schema';
 import {
   Product,
@@ -42,6 +47,8 @@ export class ReviewService {
     private readonly productModel: Model<ProductDocument>,
     @InjectModel(Brand.name)
     private readonly brandModel: Model<BrandDocument>,
+    @InjectModel(Order.name)
+    private readonly orderModel: Model<OrderDocument>,
   ) {}
 
   async create(
@@ -57,12 +64,24 @@ export class ReviewService {
       throw new ConflictException('You have already reviewed this product');
     }
 
-    // TODO: Verify purchase if needed (isVerifiedPurchase logic)
+    const productObjectId = new Types.ObjectId(createReviewDto.productId);
+    const isVerifiedPurchase = Boolean(
+      await this.orderModel.exists({
+        userId: new Types.ObjectId(userId),
+        status: OrderStatus.DELIVERED,
+        'items.productId': productObjectId,
+      }),
+    );
 
+    // Reviews wait for moderation; only APPROVED ones are public and rated.
     const review = await this.reviewModel.create({
-      ...createReviewDto,
+      productId: createReviewDto.productId,
+      title: createReviewDto.title,
+      comment: createReviewDto.comment,
+      rating: createReviewDto.rating,
       user: userId,
-      status: ReviewStatus.APPROVED, // Auto-approve for now, or use PENDING
+      status: ReviewStatus.PENDING,
+      isVerifiedPurchase,
     });
 
     await this.updateRatingSummary(
