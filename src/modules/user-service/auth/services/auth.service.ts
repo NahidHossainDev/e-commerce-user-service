@@ -40,6 +40,7 @@ import {
   VerificationTokenDocument,
   VerificationTokenType,
 } from '../schemas/verification-token.schema';
+import { isLockedOut } from 'src/common/guards/account-status.util';
 
 @Injectable()
 export class AuthService {
@@ -397,7 +398,7 @@ export class AuthService {
     }
 
     const user = await this.userService.findOne(payload.sub, true);
-    if (!user || !user.security.refreshTokenHash) {
+    if (!user || !user.security.refreshTokenHash || isLockedOut(user)) {
       throw new UnauthorizedException('Access Denied');
     }
 
