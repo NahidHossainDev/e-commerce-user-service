@@ -109,6 +109,9 @@ export class BrandController {
     )) as unknown as BrandResponseDto;
   }
 
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
   @Delete(':id')
   @ApiOperation({ summary: 'Delete a brand by ID' })
   @ApiWrappedResponse({
