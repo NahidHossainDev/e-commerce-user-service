@@ -18,7 +18,12 @@ import { extractMediaIdFromUrl } from '../../../utils/helpers/media-helper';
 import { getPaginatedData } from '../../../utils/mongodb/getPaginatedData';
 import { generateSKU, generateSlug } from '../../../utils/product-helper';
 import { BrandService } from '../brand/brand.service';
+import { Brand, BrandDocument } from '../brand/schemas/brand.schema';
 import { CategoryService } from '../category/category.service';
+import {
+  Category,
+  CategoryDocument,
+} from '../category/schemas/category.schema';
 import { InventoryService } from '../inventory/inventory.service';
 import { InventoryTransactionType } from '../inventory/schemas/inventory-history.schema';
 
@@ -47,6 +52,10 @@ export class ProductService {
   constructor(
     @InjectModel(Product.name)
     private productModel: Model<ProductDocument>,
+    @InjectModel(Category.name)
+    private readonly categoryModel: Model<CategoryDocument>,
+    @InjectModel(Brand.name)
+    private readonly brandModel: Model<BrandDocument>,
     private readonly inventoryService: InventoryService,
     private readonly categoryService: CategoryService,
     private readonly brandService: BrandService,
@@ -131,6 +140,7 @@ export class ProductService {
       await session.commitTransaction();
 
       this.emitMediaEvents(savedProduct, 'attach');
+      await this.refreshCatalogCounts([savedProduct]);
 
       return savedProduct;
     } catch (error) {
@@ -228,6 +238,11 @@ export class ProductService {
     if (!product) {
       throw new NotFoundException('Product not found');
     }
+    // Fire-and-forget: a failed counter update must not fail the read.
+    void this.productModel
+      .updateOne({ _id: product._id }, { $inc: { viewCount: 1 } })
+      .exec()
+      .catch(() => undefined);
     return product;
   }
 
@@ -377,10 +392,13 @@ export class ProductService {
       });
     }
 
+    await this.refreshCatalogCounts([oldProduct, product]);
+
     return product;
   }
 
   async remove(id: string): Promise<void> {
+    const before = await this.productModel.findById(id).lean();
     const result = await this.productModel.updateOne(
       { _id: new Types.ObjectId(id) },
       {
@@ -395,6 +413,7 @@ export class ProductService {
     if (result.matchedCount === 0) {
       throw new NotFoundException('Product not found');
     }
+    if (before) await this.refreshCatalogCounts([before]);
   }
 
   async hardDelete(id: string): Promise<void> {
@@ -408,6 +427,7 @@ export class ProductService {
     }
 
     this.emitMediaEvents(product, 'detach');
+    await this.refreshCatalogCounts([product]);
   }
 
   async updateStatus(
@@ -420,6 +440,7 @@ export class ProductService {
       { new: true },
     );
     if (!product) throw new NotFoundException('Product not found');
+    await this.refreshCatalogCounts([product]);
     return product;
   }
 
@@ -439,6 +460,7 @@ export class ProductService {
     if (!product) {
       throw new NotFoundException('Product not found or not deleted');
     }
+    await this.refreshCatalogCounts([product]);
     return product;
   }
 
@@ -448,10 +470,80 @@ export class ProductService {
   }
 
   async bulkUpdateStatus(ids: string[], status: ProductStatus): Promise<any> {
-    return this.productModel.updateMany(
-      { _id: { $in: ids.map((id) => new Types.ObjectId(id)) } },
-      { $set: { status } },
-    );
+    const filter = { _id: { $in: ids.map((id) => new Types.ObjectId(id)) } };
+    const result = await this.productModel.updateMany(filter, {
+      $set: { status },
+    });
+    await this.refreshCatalogCounts(await this.productModel.find(filter).lean());
+    return result;
+  }
+
+  /** Called when an order is delivered for the first time. */
+  async incrementSales(
+    items: { productId: string; quantity: number }[],
+  ): Promise<void> {
+    const ops = items
+      .filter((i) => Types.ObjectId.isValid(i.productId) && i.quantity > 0)
+      .map((i) => ({
+        updateOne: {
+          filter: { _id: new Types.ObjectId(i.productId) },
+          update: { $inc: { salesCount: i.quantity } },
+        },
+      }));
+    if (ops.length) await this.productModel.bulkWrite(ops);
+  }
+
+  /**
+   * Recounts `productCount` (ACTIVE, not deleted) for the categories and
+   * brands the given products belong to. Pass the product before and after a
+   * change so a moved product updates both sides.
+   */
+  private async refreshCatalogCounts(
+    products: Array<{
+      categoryId?: unknown;
+      subCategoryIds?: unknown[];
+      brandId?: unknown;
+    } | null>,
+  ): Promise<void> {
+    const idOf = (ref: any): string | null => {
+      const raw = ref?._id ?? ref;
+      return raw && Types.ObjectId.isValid(String(raw)) ? String(raw) : null;
+    };
+    const categoryIds = new Set<string>();
+    const brandIds = new Set<string>();
+    for (const p of products) {
+      if (!p) continue;
+      const cat = idOf(p.categoryId);
+      if (cat) categoryIds.add(cat);
+      for (const sub of p.subCategoryIds ?? []) {
+        const id = idOf(sub);
+        if (id) categoryIds.add(id);
+      }
+      const brand = idOf(p.brandId);
+      if (brand) brandIds.add(brand);
+    }
+
+    // Product refs may be stored as strings or ObjectIds: match both.
+    const both = (id: string) => [id, new Types.ObjectId(id)];
+    const live = { isDeleted: { $ne: true }, status: ProductStatus.ACTIVE };
+
+    for (const id of categoryIds) {
+      const productCount = await this.productModel.countDocuments({
+        ...live,
+        $or: [
+          { categoryId: { $in: both(id) } },
+          { subCategoryIds: { $in: both(id) } },
+        ],
+      });
+      await this.categoryModel.updateOne({ _id: id }, { productCount });
+    }
+    for (const id of brandIds) {
+      const productCount = await this.productModel.countDocuments({
+        ...live,
+        brandId: { $in: both(id) },
+      });
+      await this.brandModel.updateOne({ _id: id }, { productCount });
+    }
   }
 
   async updateStock(productId: string, quantityChange: number): Promise<void> {

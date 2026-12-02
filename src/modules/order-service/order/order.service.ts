@@ -34,6 +34,7 @@ import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import {
   OrderCreatedEvent,
+  OrderDeliveredEvent,
   OrderEvents,
   OrderPaymentRequestEvent,
   PaymentRequestResult,
@@ -317,6 +318,9 @@ export class OrderService {
 
     const now = new Date();
     let refundedToWallet = 0;
+    // RETURN_REQUESTED → DELIVERED (return rejected) must not count twice.
+    const firstDelivery =
+      dto.status === OrderStatus.DELIVERED && !order.deliveredAt;
 
     if (dto.status === OrderStatus.CANCELLED) {
       const session = await this.connection.startSession();
@@ -389,6 +393,17 @@ export class OrderService {
       reason: order.cancellationReason,
       refundedToWallet,
     });
+
+    if (firstDelivery) {
+      const delivered: OrderDeliveredEvent = {
+        orderId: order.orderId,
+        items: order.items.map((item) => ({
+          productId: item.productId.toString(),
+          quantity: item.quantity,
+        })),
+      };
+      void this.eventEmitter.emit(OrderEvents.ORDER_DELIVERED, delivered);
+    }
 
     return order;
   }

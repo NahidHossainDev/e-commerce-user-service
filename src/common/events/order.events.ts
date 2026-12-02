@@ -34,6 +34,12 @@ export interface OrderCreatedEvent {
   timestamp: Date;
 }
 
+/** Emitted once per order, the first time it reaches DELIVERED. */
+export interface OrderDeliveredEvent {
+  orderId: string;
+  items: { productId: string; quantity: number }[];
+}
+
 export interface OrderCancelledEvent {
   orderId: string;
   reason: string;

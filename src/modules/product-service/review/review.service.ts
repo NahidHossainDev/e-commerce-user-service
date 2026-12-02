@@ -15,6 +15,11 @@ import {
   reviewFilterableFields,
   reviewSearchableFields,
 } from './review.constants';
+import { Brand, BrandDocument } from '../brand/schemas/brand.schema';
+import {
+  Product,
+  ProductDocument,
+} from '../product/schemas/product.schema';
 import {
   RatingSummary,
   RatingSummaryDocument,
@@ -33,6 +38,10 @@ export class ReviewService {
     private readonly reviewModel: Model<ReviewDocument>,
     @InjectModel(RatingSummary.name)
     private readonly ratingSummaryModel: Model<RatingSummaryDocument>,
+    @InjectModel(Product.name)
+    private readonly productModel: Model<ProductDocument>,
+    @InjectModel(Brand.name)
+    private readonly brandModel: Model<BrandDocument>,
   ) {}
 
   async create(
@@ -218,6 +227,7 @@ export class ReviewService {
         },
         { upsert: true },
       );
+      await this.syncProductRating(productId, 0, 0);
       return;
     }
 
@@ -243,6 +253,56 @@ export class ReviewService {
       { upsert: true },
     );
 
-    // TODO: Update the product model's averageRating and reviewCount as well if they exist there
+    await this.syncProductRating(
+      productId,
+      Math.round(averageRating * 10) / 10,
+      totalReviews,
+    );
+  }
+
+  /**
+   * Copies the summary onto the product (used for rating sort/filters) and
+   * recomputes its brand's review-weighted average.
+   */
+  private async syncProductRating(
+    productId: Types.ObjectId,
+    averageRating: number,
+    reviewCount: number,
+  ): Promise<void> {
+    const product = await this.productModel.findByIdAndUpdate(
+      productId,
+      { averageRating, reviewCount },
+      { new: true, projection: { brandId: 1 } },
+    );
+    if (!product?.brandId) return;
+
+    const brandId = String(product.brandId);
+    const [stats] = await this.productModel.aggregate<{
+      weighted: number;
+      reviews: number;
+    }>([
+      {
+        $match: {
+          // brandId may be stored as a string or an ObjectId.
+          brandId: { $in: [brandId, new Types.ObjectId(brandId)] },
+          isDeleted: { $ne: true },
+          reviewCount: { $gt: 0 },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          weighted: { $sum: { $multiply: ['$averageRating', '$reviewCount'] } },
+          reviews: { $sum: '$reviewCount' },
+        },
+      },
+    ]);
+    const brandAverage = stats?.reviews
+      ? Math.round((stats.weighted / stats.reviews) * 10) / 10
+      : 0;
+    await this.brandModel.updateOne(
+      { _id: brandId },
+      { averageRating: brandAverage },
+    );
   }
 }
