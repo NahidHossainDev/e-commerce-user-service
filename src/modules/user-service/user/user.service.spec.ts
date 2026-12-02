@@ -7,7 +7,10 @@ describe('UserService', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [UserService],
-    }).compile();
+    })
+      // Stub every dependency (models, other services): these are smoke tests.
+      .useMocker(() => ({}))
+      .compile();
 
     service = module.get<UserService>(UserService);
   });
