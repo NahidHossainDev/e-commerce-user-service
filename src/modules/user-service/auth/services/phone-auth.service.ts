@@ -1,4 +1,10 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { config } from 'src/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -35,6 +41,14 @@ export class PhoneAuthService {
 
   async phoneStart(payload: PhoneStartDto) {
     const { phoneNumber } = payload;
+
+    // No SMS gateway is integrated yet: fail loudly instead of pretending
+    // an OTP was sent. SMS_PROVIDER=console logs the OTP for development.
+    if (!config.sms.provider) {
+      throw new ServiceUnavailableException(
+        'Phone sign-in is not available right now. Please use email instead.',
+      );
+    }
 
     // Daily Limit Check
     const today = new Date();

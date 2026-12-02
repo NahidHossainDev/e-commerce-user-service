@@ -7,6 +7,7 @@ import {
   OrderEvents,
 } from 'src/common/events/order.events';
 import { OrderStatus } from 'src/common/interface';
+import { config } from 'src/config';
 import {
   Order,
   OrderDocument,
@@ -20,6 +21,7 @@ import {
 import {
   AUTH_EVENTS,
   PasswordResetRequestedEvent,
+  PhoneOtpRequestedEvent,
   UserRegisteredEvent,
   UserResendVerificationEvent,
 } from '../../user-service/auth/events/auth.events';
@@ -324,6 +326,20 @@ export class NotificationListener {
   // ============================================================================
   // System / Account Notifications
   // ============================================================================
+
+  @OnEvent(AUTH_EVENTS.PHONE_OTP_REQUESTED)
+  handlePhoneOtpRequestedEvent(event: PhoneOtpRequestedEvent) {
+    if (config.sms.provider === 'console') {
+      this.logger.log(
+        `[SMS console] OTP for ${event.phoneNumber}: ${event.rawOtp}`,
+      );
+      return;
+    }
+    // Unreachable today: PhoneAuthService refuses OTP requests without a provider.
+    this.logger.error(
+      `No SMS provider configured; OTP for ${event.phoneNumber} was not sent`,
+    );
+  }
 
   @OnEvent(AUTH_EVENTS.USER_REGISTERED)
   async handleUserRegisteredEvent(event: UserRegisteredEvent) {
