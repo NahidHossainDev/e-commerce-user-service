@@ -63,6 +63,18 @@ export class AdminCategoryController {
     )) as unknown as PaginatedCategoriesResponseDto;
   }
 
+  @Get('parent-category')
+  @ApiOperation({ summary: 'Get all parent categories (level 0) for admin' })
+  @ApiWrappedResponse({
+    status: 200,
+    description: 'List of parent categories with full details.',
+    type: CategoryResponseDto,
+    isArray: true,
+  })
+  async getParentCategories(): Promise<CategoryResponseDto[]> {
+    return (await this.categoryService.getParentCategoriesAdmin()) as unknown as CategoryResponseDto[];
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get a category by ID' })
   @ApiWrappedResponse({
@@ -104,18 +116,6 @@ export class AdminCategoryController {
     return (await this.categoryService.remove(
       id,
     )) as unknown as CategoryResponseDto;
-  }
-
-  @Get('parent-category')
-  @ApiOperation({ summary: 'Get all parent categories (level 0) for admin' })
-  @ApiWrappedResponse({
-    status: 200,
-    description: 'List of parent categories with full details.',
-    type: CategoryResponseDto,
-    isArray: true,
-  })
-  async getParentCategories(): Promise<CategoryResponseDto[]> {
-    return (await this.categoryService.getParentCategoriesAdmin()) as unknown as CategoryResponseDto[];
   }
 
   @Get(':parentId/sub-category')
