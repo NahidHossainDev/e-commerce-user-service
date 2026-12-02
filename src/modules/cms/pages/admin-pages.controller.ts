@@ -9,14 +9,22 @@ import {
   Patch,
   Post,
   Query,
+  UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Roles } from 'src/common/decorators/roles.decorator';
+import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/common/guards/roles.guard';
+import { UserRole } from 'src/common/interface';
 import { ApiWrappedResponse } from 'src/utils/response/swagger.helper';
 import { CreateCmsPageDto, QueryCmsPageDto, UpdateCmsPageDto } from './dto/page.dto';
 import { CmsPagesService } from './pages.service';
 import { CmsPage } from './schemas/page.schema';
 
 @ApiTags('Admin CMS Pages')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller('admin/cms/pages')
 export class AdminCmsPagesController {
   constructor(private readonly pagesService: CmsPagesService) {}
