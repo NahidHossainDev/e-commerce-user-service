@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # Placeholder config: src/config.ts throws at import without these. No
+    # test talks to a real database or external service.
+    env:
+      NODE_ENV: test
+      DATABASE_URL: mongodb://127.0.0.1:27017/ci?replicaSet=rs0
+      JWT_SECRET_KEY: ci-secret
+      JWT_EXPIRE_LIMIT: 15m
+      SALT_ROUND: '4'
+      NATS_URL: nats://127.0.0.1:4222
+      REDIS_HOST: 127.0.0.1
+      REDIS_PORT: '6379'
+      R2_ACCOUNT_ID: ci
+      R2_ACCESS_KEY_ID: ci
+      R2_SECRET_ACCESS_KEY: ci
+      R2_BUCKET_NAME: ci
+      R2_PUBLIC_URL: https://example.com
+      MAIL_PROVIDER: console
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: yarn
+      - run: yarn install --frozen-lockfile
+      - name: Typecheck (src, test, scripts)
+        run: npx tsc --noEmit -p tsconfig.json
+      - name: Lint (no --fix; warnings do not fail)
+        run: npx eslint "{src,test}/**/*.ts"
+      - run: yarn build
+      - run: yarn test --ci
