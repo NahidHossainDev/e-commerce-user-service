@@ -233,6 +233,87 @@ export class InventoryService {
       );
     }
 
+    if (
+      updateInventoryDto.stockQuantity !== undefined ||
+      updateInventoryDto.variantStock !== undefined
+    ) {
+      await this.syncProduct(inventory, null);
+    }
+    return inventory;
+  }
+
+  /**
+   * Set absolute stock levels (product and/or per-variant SKU), logging each
+   * change as an ADJUSTMENT. Unknown variant SKUs are added to the inventory.
+   */
+  async setStockLevels(
+    productId: string,
+    levels: { stock?: number; variants?: { sku: string; stock: number }[] },
+    reason: string,
+    session: ClientSession | null = null,
+  ): Promise<ProductInventoryDocument> {
+    const inventory = await this.inventoryModel
+      .findOne({ productId: new Types.ObjectId(productId) })
+      .session(session);
+    if (!inventory) {
+      throw new NotFoundException(
+        `Inventory for product ${productId} not found`,
+      );
+    }
+
+    const changes: {
+      variantSku?: string;
+      quantityBefore: number;
+      quantityAfter: number;
+    }[] = [];
+
+    if (levels.stock !== undefined && levels.stock !== inventory.stockQuantity) {
+      changes.push({
+        quantityBefore: inventory.stockQuantity,
+        quantityAfter: levels.stock,
+      });
+      inventory.stockQuantity = levels.stock;
+    }
+
+    for (const v of levels.variants ?? []) {
+      if (!v.sku) continue;
+      const entry = inventory.variantStock.find((e) => e.variantSku === v.sku);
+      const before = entry?.stockQuantity ?? 0;
+      if (entry) {
+        entry.stockQuantity = v.stock;
+      } else {
+        inventory.variantStock.push({
+          variantSku: v.sku,
+          stockQuantity: v.stock,
+        } as any);
+      }
+      if (before !== v.stock || !entry) {
+        changes.push({
+          variantSku: v.sku,
+          quantityBefore: before,
+          quantityAfter: v.stock,
+        });
+      }
+    }
+
+    if (changes.length === 0) return inventory;
+
+    await inventory.save({ session: session as any });
+    await this.syncProduct(inventory, session);
+    await this.historyModel.insertMany(
+      changes.map((c) => ({
+        productId: inventory.productId,
+        inventoryId: inventory._id,
+        sku: inventory.sku,
+        variantSku: c.variantSku,
+        quantity: c.quantityAfter - c.quantityBefore,
+        quantityBefore: c.quantityBefore,
+        quantityAfter: c.quantityAfter,
+        type: InventoryTransactionType.ADJUSTMENT,
+        reason,
+      })),
+      { session: session as any },
+    );
     return inventory;
   }
 

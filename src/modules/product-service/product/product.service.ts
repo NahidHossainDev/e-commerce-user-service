@@ -262,6 +262,23 @@ export class ProductService {
       updateData.slug = generateSlug(updateProductDto.title);
     }
 
+    // Stock lives in the inventory record; it is applied below through
+    // InventoryService, which writes history and syncs it back to the product.
+    delete updateData.stock;
+    delete updateData.isInStock;
+    if (updateProductDto.variants) {
+      updateData.variants = updateProductDto.variants.map((v, i) => {
+        const existing = (oldProduct.variants || []).find(
+          (o) => o.sku && o.sku === v.sku,
+        );
+        return {
+          ...v,
+          sku: v.sku || this.defaultVariantSku(oldProduct.sku, v.name, i),
+          stock: v.stock ?? existing?.stock ?? 0,
+        };
+      });
+    }
+
     if (updateProductDto.price) {
       const existingPrice = oldProduct.price
         ? typeof (oldProduct.price as any).toObject === 'function'
@@ -303,6 +320,20 @@ export class ProductService {
 
     if (!product) {
       throw new NotFoundException('Product not found');
+    }
+
+    if (updateProductDto.stock !== undefined || updateData.variants) {
+      await this.inventoryService.setStockLevels(
+        id,
+        {
+          stock: updateProductDto.stock,
+          variants: (updateData.variants as { sku: string; stock: number }[])
+            ?.map((v) => ({ sku: v.sku, stock: v.stock })),
+        },
+        'Stock edited on product',
+      );
+      const synced = await this.productModel.findById(id);
+      if (synced) Object.assign(product, synced.toObject());
     }
 
     if (
