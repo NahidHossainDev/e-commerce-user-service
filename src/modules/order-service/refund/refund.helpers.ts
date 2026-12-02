@@ -150,56 +150,67 @@ export const checkEvidenceRequirements = (
   }
 };
 
+/**
+ * Refunds never exceed what the customer actually paid.
+ *
+ * - FULL: `payableAmount` (items after item and coupon discounts + delivery).
+ *   The coupon discount was never paid, so it is not refunded as money
+ *   (`couponRefund` stays 0; the coupon usage itself is restored elsewhere).
+ * - PARTIAL: the selected items' line totals (already net of item discounts)
+ *   minus their proportional share of the coupon discount, plus the same
+ *   share of the delivery charge.
+ * - SHIPPING: the delivery charge.
+ */
 export const calculateRefundAmount = (
   order: OrderDocument,
   dto: CreateRefundRequestDto,
 ): RefundAmount => {
+  const billing = order.billingInfo;
+  const deliveryCharge = billing.deliveryCharge || 0;
+  const couponDiscount = billing.couponDiscount || 0;
+  const itemsNet = Math.max(0, (billing.totalAmount || 0) - (billing.discount || 0));
+
   let itemsTotal = 0;
   let shippingRefund = 0;
   const taxRefund = 0;
 
   if (dto.refundType === RefundType.FULL) {
-    itemsTotal = order.billingInfo.totalAmount;
-    shippingRefund = order.billingInfo.deliveryCharge || 0;
+    shippingRefund = deliveryCharge;
+    itemsTotal = Math.max(0, (billing.payableAmount || 0) - deliveryCharge);
   } else if (dto.refundType === RefundType.PARTIAL) {
-    const orderTotal = order.billingInfo.totalAmount;
-
-    if (dto.items) {
-      for (const refundItem of dto.items) {
-        const orderItem = order.items.find(
-          (item) => item.productId.toString() === refundItem.productId,
-        );
-        if (orderItem) {
-          itemsTotal +=
-            orderItem.total * (refundItem.quantity / orderItem.quantity);
-        }
+    let selectedItemsTotal = 0;
+    for (const refundItem of dto.items ?? []) {
+      const orderItem = order.items.find(
+        (item) => item.productId.toString() === refundItem.productId,
+      );
+      if (orderItem && orderItem.quantity > 0) {
+        const qty = Math.min(refundItem.quantity, orderItem.quantity);
+        selectedItemsTotal += orderItem.total * (qty / orderItem.quantity);
       }
     }
 
-    if (orderTotal > 0) {
-      shippingRefund =
-        (itemsTotal / orderTotal) * (order.billingInfo.deliveryCharge || 0);
-    }
+    const share = itemsNet > 0 ? Math.min(1, selectedItemsTotal / itemsNet) : 0;
+    itemsTotal = Math.max(0, selectedItemsTotal - couponDiscount * share);
+    shippingRefund = deliveryCharge * share;
   } else if (dto.refundType === RefundType.SHIPPING) {
-    shippingRefund = order.billingInfo.deliveryCharge || 0;
+    shippingRefund = deliveryCharge;
   }
 
-  const couponRefund =
-    dto.refundType === RefundType.FULL
-      ? order.billingInfo.couponDiscount || 0
-      : 0;
-  const walletRefund =
-    dto.refundType === RefundType.FULL ? order.billingInfo.walletUsed || 0 : 0;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  itemsTotal = round(itemsTotal);
+  shippingRefund = round(shippingRefund);
 
-  const totalRefundAmount =
-    itemsTotal + shippingRefund + taxRefund + couponRefund + walletRefund;
+  const totalRefundAmount = Math.min(
+    round(itemsTotal + shippingRefund + taxRefund),
+    billing.payableAmount || 0,
+  );
 
   return {
     itemsTotal,
     shippingRefund,
     taxRefund,
-    couponRefund,
-    walletRefund,
+    couponRefund: 0,
+    walletRefund: 0,
     processingFee: 0,
     restockingFee: 0,
     totalRefundAmount,
