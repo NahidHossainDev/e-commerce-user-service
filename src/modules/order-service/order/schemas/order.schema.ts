@@ -76,6 +76,19 @@ export class BillingInfo {
   paymentAttempt: number;
 }
 
+/** Copy of the address at checkout, so later address edits don't rewrite history. */
+@Schema({ _id: false })
+export class OrderShippingAddress {
+  @Prop() fullName: string;
+  @Prop() phoneNumber: string;
+  @Prop() type?: string;
+  @Prop() street: string;
+  @Prop() city: string;
+  @Prop() state?: string;
+  @Prop() postalCode?: string;
+  @Prop() country?: string;
+}
+
 @Schema({ timestamps: true, collection: 'orders' })
 export class Order {
   @Prop({ required: true, unique: true, index: true })
@@ -89,6 +102,10 @@ export class Order {
 
   @Prop({ required: true, type: Types.ObjectId, ref: 'Address' })
   addressId: Types.ObjectId;
+
+  /** Set at checkout. Orders placed before this field existed don't have it. */
+  @Prop({ type: OrderShippingAddress })
+  shippingAddress?: OrderShippingAddress;
 
   @Prop({
     required: true,

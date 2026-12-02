@@ -78,6 +78,33 @@ export class CheckoutDto {
   selectedItems?: CartItemKeyDto[];
 }
 
+/** Admin correction of an order's shipping address (before it ships). */
+export class UpdateShippingAddressDto {
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @IsNotEmpty()
+  fullName?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @IsNotEmpty()
+  phoneNumber?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() @IsString()
+  type?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @IsNotEmpty()
+  street?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() @IsString() @IsNotEmpty()
+  city?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() @IsString()
+  state?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() @IsString()
+  postalCode?: string;
+
+  @ApiProperty({ required: false }) @IsOptional() @IsString()
+  country?: string;
+}
+
 export class UpdateOrderStatusDto {
   @ApiProperty({ enum: OrderStatus })
   @IsEnum(OrderStatus)

@@ -46,6 +46,7 @@ import {
   CheckoutDto,
   RetryPaymentDto,
   UpdateOrderStatusDto,
+  UpdateShippingAddressDto,
   UpdatePaymentStatusDto,
 } from './dto/order.dto';
 import { OrderQueryOptions } from './dto/order.query-options.dto';
@@ -176,6 +177,7 @@ export class OrderService {
         userId: new Types.ObjectId(userId),
         items: orderItems,
         addressId: new Types.ObjectId(payload.addressId),
+        shippingAddress: this.snapshotAddress(addressResult.address),
         status: OrderStatus.PENDING,
         billingInfo: {
           ...billingInfo,
@@ -300,6 +302,44 @@ export class OrderService {
     } finally {
       session.endSession();
     }
+  }
+
+  /** Admin: edit the order's own address copy; the customer's address book is untouched. */
+  async updateShippingAddress(
+    id: string,
+    dto: UpdateShippingAddressDto,
+  ): Promise<OrderDocument> {
+    const order = await this.orderModel.findById(id).populate('addressId');
+    if (!order) throw new NotFoundException('Order not found');
+
+    const editable = [
+      OrderStatus.PENDING,
+      OrderStatus.CONFIRMED,
+      OrderStatus.PACKED,
+    ];
+    if (!editable.includes(order.status)) {
+      throw new BadRequestException(
+        `Shipping address cannot be changed once the order is ${order.status}`,
+      );
+    }
+
+    // Older orders have no snapshot yet: start from the referenced address.
+    const base =
+      (order.shippingAddress as any)?.toObject?.() ??
+      order.shippingAddress ??
+      this.snapshotAddress(order.addressId);
+    const changes = Object.fromEntries(
+      Object.entries(dto).filter(([, v]) => v !== undefined),
+    );
+    order.shippingAddress = { ...base, ...changes };
+    return order.save();
+  }
+
+  private snapshotAddress(address: any) {
+    if (!address) return undefined;
+    const { fullName, phoneNumber, type, street, city, state, postalCode, country } =
+      address;
+    return { fullName, phoneNumber, type, street, city, state, postalCode, country };
   }
 
   async updateStatus(
