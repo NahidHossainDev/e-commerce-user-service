@@ -118,7 +118,7 @@ export class ProductMedia {
 })
 export class Product {
   // ========== CORE INFO ==========
-  @Prop({ required: true, text: true, index: true })
+  @Prop({ required: true, index: true })
   title: string;
 
   @Prop({ required: true, unique: true, lowercase: true, index: true })
