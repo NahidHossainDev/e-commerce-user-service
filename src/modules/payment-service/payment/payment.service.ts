@@ -3,11 +3,13 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, FilterQuery, Model, Types } from 'mongoose';
 import { AppCurrency, paginateOptions } from 'src/common/constants';
+import { config } from 'src/config';
 import {
   OrderPaymentRequestEvent,
   PaymentRequestResult,
@@ -219,21 +221,77 @@ export class PaymentService {
     );
   }
 
+  /**
+   * SSLCommerz IPN. The posted payload is never trusted: the `val_id` is
+   * re-validated with the SSLCommerz validation API, and the validated
+   * transaction id, amount and currency must match our payment record.
+   */
   async handleSSLCommerzCallback(payload: Record<string, any>): Promise<void> {
-    // Ideally validate signature here
-    const transactionId = payload.tran_id;
-    if (!transactionId) {
+    const { storeId, storePassword, sandbox } = config.sslcommerz;
+    if (!storeId || !storePassword) {
+      throw new ServiceUnavailableException(
+        'SSLCommerz is not configured on this server',
+      );
+    }
+
+    const transactionId = payload?.tran_id;
+    if (!transactionId || typeof transactionId !== 'string') {
       throw new BadRequestException('Invalid SSLCommerz payload');
     }
 
-    if (payload.status === 'VALID') {
-      await this.processPaymentSuccess(transactionId, payload);
-    } else {
+    const payment = await this.paymentModel.findOne({ transactionId });
+    if (!payment) {
+      throw new NotFoundException('Payment transaction not found');
+    }
+
+    if (payload.status !== 'VALID' || !payload.val_id) {
       await this.processPaymentFailure(
         transactionId,
-        payload.failed_reason || 'Gateway Failed',
+        String(payload.failed_reason || payload.error || 'Gateway Failed'),
+      );
+      return;
+    }
+
+    const host = sandbox
+      ? 'https://sandbox.sslcommerz.com'
+      : 'https://securepay.sslcommerz.com';
+    const url = new URL(`${host}/validator/api/validationserverAPI.php`);
+    url.searchParams.set('val_id', String(payload.val_id));
+    url.searchParams.set('store_id', storeId);
+    url.searchParams.set('store_passwd', storePassword);
+    url.searchParams.set('format', 'json');
+
+    let validation: Record<string, any>;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+      validation = (await res.json()) as Record<string, any>;
+    } catch {
+      throw new ServiceUnavailableException(
+        'Could not validate the payment with SSLCommerz',
       );
     }
+
+    const validStatus =
+      validation.status === 'VALID' || validation.status === 'VALIDATED';
+    const sameTransaction = validation.tran_id === transactionId;
+    const sameAmount =
+      Math.abs(Number(validation.currency_amount ?? validation.amount) -
+        payment.amount) < 0.01;
+    const sameCurrency =
+      !validation.currency_type ||
+      String(validation.currency_type).toUpperCase() ===
+        String(payment.currency).toUpperCase();
+
+    if (validStatus && sameTransaction && sameAmount && sameCurrency) {
+      await this.processPaymentSuccess(transactionId, {
+        gatewayTransactionId: validation.bank_tran_id || validation.val_id,
+        status: 'SUCCESS',
+        validation,
+      });
+      return;
+    }
+
+    throw new BadRequestException('SSLCommerz validation failed');
   }
 
   async getMyPayments(

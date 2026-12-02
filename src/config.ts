@@ -58,6 +58,11 @@ export interface Config {
     };
     frontendAppUrl: string;
   };
+  sslcommerz: {
+    storeId: string;
+    storePassword: string;
+    sandbox: boolean;
+  };
 }
 
 dotenv.config();
@@ -96,6 +101,9 @@ const getConfig = (): Config => {
     FACEBOOK_CALLBACK_URL: facebookCallbackUrl,
     FRONTEND_APP_URL: frontendAppUrl,
     EXPORT_SWAGGER: exportSwagger,
+    SSLCOMMERZ_STORE_ID: sslcommerzStoreId,
+    SSLCOMMERZ_STORE_PASSWORD: sslcommerzStorePassword,
+    SSLCOMMERZ_SANDBOX: sslcommerzSandbox,
   } = process.env;
 
   if (!dbURL) throw new Error('DataBase url is required');
@@ -181,6 +189,11 @@ const getConfig = (): Config => {
         callbackUrl: facebookCallbackUrl || '',
       },
       frontendAppUrl: frontendAppUrl || 'http://localhost:3001',
+    },
+    sslcommerz: {
+      storeId: sslcommerzStoreId || '',
+      storePassword: sslcommerzStorePassword || '',
+      sandbox: sslcommerzSandbox !== 'false',
     },
   };
 };
