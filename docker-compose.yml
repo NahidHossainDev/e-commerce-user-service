@@ -1,0 +1,86 @@
+# Local stack: MongoDB replica set + backend, and (when the sibling repos are
+# checked out next to this one) the admin dashboard and storefront.
+#
+#   cp .env.example .env            # then fill in (R2/SMTP/... placeholders are fine locally)
+#   docker compose up -d mongo api  # backend only → http://localhost:5500/api/v1/docs
+#   docker compose up -d --build    # everything: admin :3000, storefront :3001
+#   docker compose run --rm seed    # load starter data (set SEED_ADMIN_* in .env)
+#
+# Compose reads this folder's .env both as the api's environment and for the
+# ${JWT_SECRET_KEY} substitution below, so the admin always matches the backend.
+name: ecommerce
+
+services:
+  mongo:
+    image: mongo:7
+    command: ['--replSet', 'rs0', '--bind_ip_all']
+    ports:
+      - '27017:27017'
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      # Initiates the single-node replica set on first start (transactions need one).
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { rs.status().ok } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }).ok }"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DATABASE_URL: mongodb://mongo:27017/ecommerce?replicaSet=rs0
+      PORT: '5500'
+    ports:
+      - '5500:5500'
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  seed:
+    build:
+      context: .
+      target: build
+    profiles: ['tools']
+    env_file: .env
+    environment:
+      DATABASE_URL: mongodb://mongo:27017/ecommerce?replicaSet=rs0
+      NODE_ENV: development
+    command: ['yarn', 'seed']
+    depends_on:
+      mongo:
+        condition: service_healthy
+
+  admin:
+    build:
+      context: ../e-commerce-admin-frontend
+      args:
+        INTERNAL_API_URL: http://api:5500
+        NEXT_PUBLIC_STOREFRONT_URL: http://localhost:3001
+    environment:
+      INTERNAL_API_URL: http://api:5500
+      JWT_SECRET: ${JWT_SECRET_KEY:?set JWT_SECRET_KEY in .env}
+    ports:
+      - '3000:3000'
+    depends_on:
+      - api
+
+  storefront:
+    build:
+      context: ../e-commerce-public-frontend
+      args:
+        NEXT_PUBLIC_APP_URL: http://localhost:3001
+    environment:
+      INTERNAL_API_URL: http://api:5500
+    ports:
+      - '3001:3001'
+    depends_on:
+      - api
+
+volumes:
+  mongo-data:
