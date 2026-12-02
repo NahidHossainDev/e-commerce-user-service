@@ -13,6 +13,9 @@ export interface PaymentRequestResult {
   status: 'PENDING' | 'PAID' | 'FAILED';
   transactionId?: string;
   gatewayUrl?: string;
+  /** Amounts taken from the wallet deposit / cashback balances. */
+  walletUsed?: number;
+  cashbackUsed?: number;
 }
 
 export interface OrderItemPayload {

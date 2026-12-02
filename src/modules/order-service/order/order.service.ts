@@ -230,6 +230,8 @@ export class OrderService {
       }
 
       // Update Order with payment result
+      savedOrder.billingInfo.walletUsed = paymentResult.walletUsed ?? 0;
+      savedOrder.billingInfo.cashbackUsed = paymentResult.cashbackUsed ?? 0;
       if (paymentResult.status === 'PAID') {
         savedOrder.billingInfo.paymentStatus = PaymentStatus.PAID;
         if (savedOrder.status === OrderStatus.PENDING) {
@@ -399,12 +401,14 @@ export class OrderService {
     session: ClientSession,
   ): Promise<number> {
     const billing = order.billingInfo;
+    const fromWallet = (billing.walletUsed || 0) + (billing.cashbackUsed || 0);
+    // Whatever was not covered by wallet/cashback was paid online, but only
+    // once the payment succeeded (COD is never collected before delivery).
     const paidOnline =
       billing.paymentMethod !== PaymentMethod.COD &&
-      billing.paymentMethod !== PaymentMethod.WALLET &&
       (billing.paymentStatus === PaymentStatus.PAID ||
         billing.paymentStatus === PaymentStatus.SUCCESS)
-        ? billing.payableAmount || 0
+        ? Math.max(0, (billing.payableAmount || 0) - fromWallet)
         : 0;
     const amount =
       Math.round(

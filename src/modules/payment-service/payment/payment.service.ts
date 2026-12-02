@@ -482,6 +482,8 @@ export class PaymentService {
       event.payload;
 
     let remainingAmount = totalAmount;
+    let walletUsed = 0;
+    let cashbackUsed = 0;
 
     try {
       // 1. Deduct Cashback if requested
@@ -496,6 +498,7 @@ export class PaymentService {
             orderId,
             session,
           );
+          cashbackUsed = deductAmount;
           remainingAmount -= deductAmount;
         }
       }
@@ -512,13 +515,14 @@ export class PaymentService {
             orderId,
             session,
           );
+          walletUsed = deductAmount;
           remainingAmount -= deductAmount;
         }
       }
 
       // 3. Handle Remaining Amount
       if (remainingAmount <= 0) {
-        return { status: PaymentStatus.PAID };
+        return { status: PaymentStatus.PAID, walletUsed, cashbackUsed };
       }
 
       // 4. Handle COD for remaining balance
@@ -538,6 +542,8 @@ export class PaymentService {
           status: PaymentStatus.PENDING,
           transactionId: payment.transactionId,
           gatewayUrl: undefined, // No redirect for COD
+          walletUsed,
+          cashbackUsed,
         };
       }
 
@@ -559,6 +565,8 @@ export class PaymentService {
         gatewayUrl:
           (payment as any).gatewayUrl ||
           `/pay/${payment.paymentMethod.toLowerCase()}/${payment.transactionId}`,
+        walletUsed,
+        cashbackUsed,
       };
     } catch (error) {
       console.error('Payment delegation failed:', error);
