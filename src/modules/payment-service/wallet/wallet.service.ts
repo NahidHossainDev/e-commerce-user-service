@@ -195,6 +195,40 @@ export class WalletService {
     return await transaction.save({ session });
   }
 
+  /** Credit an approved refund to the user's deposit balance. */
+  async creditRefund(
+    userId: string,
+    amount: number,
+    refundId: string,
+    session?: ClientSession,
+  ): Promise<WalletTransactionDocument> {
+    if (!(amount > 0)) {
+      throw new BadRequestException('Refund amount must be positive');
+    }
+    const wallet = await this.getWallet(userId);
+
+    await this.walletModel.findOneAndUpdate(
+      { _id: wallet._id },
+      { $inc: { depositBalance: amount } },
+      { session, new: true },
+    );
+
+    const transaction = new this.transactionModel({
+      walletId: wallet._id,
+      userId: new Types.ObjectId(userId),
+      transactionId: generateWalletTransactionId('WLT'),
+      amount,
+      type: WalletTransactionType.CREDIT,
+      source: WalletTransactionSource.REFUND,
+      balanceType: WalletBalanceType.DEPOSIT,
+      status: PaymentStatus.PAID,
+      description: `Refund: ${refundId}`,
+      referenceId: refundId,
+    });
+
+    return await transaction.save({ session });
+  }
+
   async findAllTransactions(
     query: WalletTransactionQueryDto,
     userId?: string,
