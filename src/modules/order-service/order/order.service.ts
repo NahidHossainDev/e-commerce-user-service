@@ -95,7 +95,9 @@ export class OrderService {
   ) {}
 
   async checkout(userId: string, payload: CheckoutDto): Promise<OrderDocument> {
-    const cart = await this.cartService.getCartDocument(userId);
+    const cart = payload.selectedItems
+      ? await this.cartService.selectExactly(userId, payload.selectedItems)
+      : await this.cartService.getCartDocument(userId);
 
     const eligibleItems = (cart?.items || []).filter(
       (item) => item.isSelected !== false && !item.isOutOfStock,
@@ -203,8 +205,8 @@ export class OrderService {
         );
       }
 
-      // Clear Cart
-      await this.cartService.clearCart(userId, session);
+      // Remove only the ordered items; unselected items stay in the cart.
+      await this.cartService.removeOrderedItems(userId, orderItems, session);
 
       // --- Payment Delegation ---
       const [paymentResult] = (await this.eventEmitter.emitAsync(

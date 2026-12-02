@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import {
   ProductAvailabilityResult,
   ProductCheckAvailabilityEvent,
@@ -13,6 +13,8 @@ import {
 } from 'src/common/events/product.events';
 import {
   AddToCartDto,
+  CartItemKeyDto,
+  CartItemSelectionDto,
   CheckoutPreviewDto,
   MergeCartItemDto,
   UpdateCartItemDto,
@@ -227,16 +229,19 @@ export class CartService {
   ): Promise<FormattedCartResponse> {
     const cart = await this.getCartDocument(userId);
 
+    // Only the items selected for checkout matter here.
+    const selectedItems = cart.items.filter((item) => item.isSelected !== false);
+
     // Check if any items are out of stock
-    const outOfStockItems = cart.items.filter((item) => item.isOutOfStock);
+    const outOfStockItems = selectedItems.filter((item) => item.isOutOfStock);
     if (outOfStockItems.length > 0) {
       throw new BadRequestException(
         `Cannot proceed to checkout. The following items are out of stock: ${outOfStockItems.map((item) => item.productName).join(', ')}`,
       );
     }
 
-    // Validate all items have sufficient stock
-    for (const item of cart.items) {
+    // Validate selected items have sufficient stock
+    for (const item of selectedItems) {
       const [result] = (await this.eventEmitter.emitAsync(
         ProductEvents.CHECK_AVAILABILITY,
         new ProductCheckAvailabilityEvent({
@@ -258,6 +263,81 @@ export class CartService {
     await cart.save();
 
     return this.formatCartResponse(cart);
+  }
+
+  private static itemKey(productId: string, variantSku?: string | null) {
+    return `${productId}::${variantSku || ''}`;
+  }
+
+  /** Set `isSelected` for the listed items; other items keep their flag. */
+  async setItemSelection(
+    userId: string,
+    items: CartItemSelectionDto[],
+  ): Promise<FormattedCartResponse> {
+    const cart = await this.getCartDocument(userId);
+    const wanted = new Map(
+      items.map((i) => [CartService.itemKey(i.productId, i.variantSku), i]),
+    );
+    for (const item of cart.items) {
+      const key = CartService.itemKey(
+        item.productId.toString(),
+        item.variantSku,
+      );
+      const match =
+        wanted.get(key) ??
+        // A selection without variantSku addresses every variant of the product.
+        wanted.get(CartService.itemKey(item.productId.toString()));
+      if (match) item.isSelected = match.isSelected;
+    }
+    this.calculateTotals(cart);
+    await cart.save();
+    return this.formatCartResponse(cart);
+  }
+
+  /**
+   * Select exactly the given items (everything else is deselected) and return
+   * the refreshed cart document. Used by checkout so billing uses the same
+   * items the customer ticked.
+   */
+  async selectExactly(
+    userId: string,
+    keys: CartItemKeyDto[],
+  ): Promise<CartDocument> {
+    const cart = await this.getCartDocument(userId);
+    const wanted = new Set(
+      keys.map((k) => CartService.itemKey(k.productId, k.variantSku)),
+    );
+    for (const item of cart.items) {
+      item.isSelected = wanted.has(
+        CartService.itemKey(item.productId.toString(), item.variantSku),
+      );
+    }
+    this.calculateTotals(cart);
+    await cart.save();
+    return cart;
+  }
+
+  /** Remove ordered items, keeping anything the customer did not check out. */
+  async removeOrderedItems(
+    userId: string,
+    ordered: { productId: Types.ObjectId | string; variantSku?: string }[],
+    session?: ClientSession,
+  ): Promise<void> {
+    const cart = await this.cartModel
+      .findOne({ userId: new Types.ObjectId(userId) })
+      .session(session || null);
+    if (!cart) return;
+    const orderedKeys = new Set(
+      ordered.map((o) => CartService.itemKey(o.productId.toString(), o.variantSku)),
+    );
+    cart.items = cart.items.filter(
+      (item) =>
+        !orderedKeys.has(
+          CartService.itemKey(item.productId.toString(), item.variantSku),
+        ),
+    );
+    this.calculateTotals(cart);
+    await cart.save({ session });
   }
 
   async clearCart(userId: string, session?: any): Promise<void> {

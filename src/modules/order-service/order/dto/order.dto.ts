@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
   IsEnum,
   IsMongoId,
@@ -9,6 +10,7 @@ import {
   IsString,
   ValidateNested,
 } from 'class-validator';
+import { CartItemKeyDto } from '../../cart/dto/cart.dto';
 import {
   OrderStatus,
   PaymentMethod,
@@ -62,6 +64,18 @@ export class CheckoutDto {
   @IsString()
   @IsOptional()
   note?: string;
+
+  @ApiProperty({
+    required: false,
+    type: [CartItemKeyDto],
+    description:
+      'Cart items to order. When given, only these are ordered and the rest stay in the cart.',
+  })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CartItemKeyDto)
+  @IsOptional()
+  selectedItems?: CartItemKeyDto[];
 }
 
 export class UpdateOrderStatusDto {

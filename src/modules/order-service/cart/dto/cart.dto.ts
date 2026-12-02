@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsMongoId,
   IsNotEmpty,
   IsNumber,
@@ -80,4 +81,29 @@ export class MergeCartRequestDto {
   @ValidateNested({ each: true })
   @Type(() => MergeCartItemDto)
   items: MergeCartItemDto[];
+}
+
+export class CartItemKeyDto {
+  @ApiProperty()
+  @IsMongoId()
+  productId: string;
+
+  @ApiProperty({ required: false })
+  @IsString()
+  @IsOptional()
+  variantSku?: string;
+}
+
+export class CartItemSelectionDto extends CartItemKeyDto {
+  @ApiProperty()
+  @IsBoolean()
+  isSelected: boolean;
+}
+
+export class SelectCartItemsDto {
+  @ApiProperty({ type: [CartItemSelectionDto] })
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => CartItemSelectionDto)
+  items: CartItemSelectionDto[];
 }
