@@ -6,11 +6,17 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Connection, Model, Types } from 'mongoose';
+import {
+  ClientSession,
+  Connection,
+  FilterQuery,
+  Model,
+  Types,
+} from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
 import { ImageAttachedEvent, MediaEvent } from 'src/common/events/media.events';
 import { IPaginatedResponse } from 'src/common/interface';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { extractMediaIdFromUrl } from 'src/utils/helpers/media-helper';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import {
@@ -165,24 +171,24 @@ export class RefundService {
     query: RefundQueryOptions,
   ): Promise<IPaginatedResponse<RefundDocument>> {
     const paginateQueries = pick(query, paginateOptions);
-    const { searchTerm, ...remainingFilters } = query;
+    const { searchTerm } = query;
 
-    const filterQuery: any = {};
+    const filterQuery: FilterQuery<RefundDocument> = {};
 
     if (searchTerm) {
+      const term = escapeRegex(searchTerm);
       filterQuery['$or'] = [
-        { refundId: { $regex: searchTerm, $options: 'i' } },
-        { orderNumber: { $regex: searchTerm, $options: 'i' } },
+        { refundId: { $regex: term, $options: 'i' } },
+        { orderNumber: { $regex: term, $options: 'i' } },
       ];
     }
 
-    if (Object.keys(remainingFilters).length) {
-      filterQuery['$and'] = Object.entries(remainingFilters).map(
-        ([key, value]) => ({
-          [key]: value,
-        }),
-      );
-    }
+    // Explicit whitelist: never spread pagination/sort keys into the filter.
+    if (query.userId) filterQuery.userId = new Types.ObjectId(query.userId);
+    if (query.orderId) filterQuery.orderId = new Types.ObjectId(query.orderId);
+    if (query.status) filterQuery.status = query.status;
+    if (query.refundType) filterQuery.refundType = query.refundType;
+    if (query.reason) filterQuery.reason = query.reason;
 
     const pagination = paginationHelpers.calculatePagination(paginateQueries);
 
