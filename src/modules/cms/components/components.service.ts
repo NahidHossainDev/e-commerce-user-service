@@ -1,5 +1,11 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ClientSession } from 'mongoose';
+import {
+  ImageAttachedEvent,
+  MediaEvent,
+} from 'src/common/events/media.events';
+import { collectMediaIds } from 'src/utils/helpers/media-helper';
 import { CmsComponentsRepository } from './components.repository';
 import {
   CreateCmsComponentDto,
@@ -14,7 +20,23 @@ export class CmsComponentsService {
   constructor(
     private readonly componentsRepository: CmsComponentsRepository,
     private readonly validationService: ComponentValidationService,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
+
+  /**
+   * Marks uploaded images in the component data as ACTIVE so the temp-file
+   * cleanup keeps them. Images are not detached on edit/delete: detaching
+   * deletes the file, and duplicated components or cloned pages share URLs.
+   */
+  private attachMedia(component: CmsComponentDocument): void {
+    const ownerId = String(component._id);
+    for (const mediaId of collectMediaIds(component.data)) {
+      this.eventEmitter.emit(
+        MediaEvent.IMAGE_ATTACHED,
+        new ImageAttachedEvent(mediaId, ownerId, 'cms-component'),
+      );
+    }
+  }
 
   async create(
     pageId: string,
@@ -26,7 +48,13 @@ export class CmsComponentsService {
       dto.data,
     );
     dto.data = validatedData;
-    return await this.componentsRepository.create(pageId, dto, session);
+    const component = await this.componentsRepository.create(
+      pageId,
+      dto,
+      session,
+    );
+    this.attachMedia(component);
+    return component;
   }
 
   async findOne(id: string): Promise<CmsComponentDocument> {
@@ -60,7 +88,13 @@ export class CmsComponentsService {
       dto.data = validatedData;
     }
 
-    return await this.componentsRepository.update(id, dto, session);
+    const component = await this.componentsRepository.update(
+      id,
+      dto,
+      session,
+    );
+    if (dto.data) this.attachMedia(component);
+    return component;
   }
 
   async remove(
