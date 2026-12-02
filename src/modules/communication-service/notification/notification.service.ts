@@ -10,6 +10,7 @@ import { FilterQuery, Model, Types } from 'mongoose';
 import { IPaginatedResponse } from 'src/common/interface';
 import {
   AccountStatus,
+  RoleStatus,
   User,
   UserDocument,
 } from 'src/modules/user-service/user/user.schema';
@@ -249,7 +250,16 @@ export class NotificationService {
         const users = await this.userModel
           .find(
             {
-              'roles.type': dto.userGroup,
+              // Most users only have primaryRole; roles[] holds extra grants.
+              $or: [
+                { primaryRole: dto.userGroup },
+                {
+                  roles: {
+                    $elemMatch: { type: dto.userGroup, status: RoleStatus.ACTIVE },
+                  },
+                },
+              ],
+              isDeleted: { $ne: true },
               accountStatus: {
                 $nin: [AccountStatus.DELETED, AccountStatus.BLOCKED],
               },
