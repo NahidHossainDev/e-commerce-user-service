@@ -65,6 +65,16 @@ export class AdminProductController {
     )) as unknown as PaginatedProductsResponseDto;
   }
 
+  @Patch('bulk/status')
+  @ApiOperation({ summary: 'Bulk update product status' })
+  @ApiWrappedResponse({
+    status: 200,
+    description: 'Bulk update initiated.',
+  })
+  async bulkUpdateStatus(@Body() dto: BulkUpdateStatusDto): Promise<any> {
+    return await this.productService.bulkUpdateStatus(dto.ids, dto.status);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get product by ID (Admin View)' })
   @ApiWrappedResponse({
@@ -145,13 +155,4 @@ export class AdminProductController {
     )) as unknown as ProductResponseDto;
   }
 
-  @Patch('bulk/status')
-  @ApiOperation({ summary: 'Bulk update product status' })
-  @ApiWrappedResponse({
-    status: 200,
-    description: 'Bulk update initiated.',
-  })
-  async bulkUpdateStatus(@Body() dto: BulkUpdateStatusDto): Promise<any> {
-    return await this.productService.bulkUpdateStatus(dto.ids, dto.status);
-  }
 }
