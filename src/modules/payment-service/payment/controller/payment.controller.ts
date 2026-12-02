@@ -50,6 +50,12 @@ export class PaymentController {
     return this.paymentService.getMyPayments(user.id, query);
   }
 
+  @Get('available-payment-methods')
+  @ApiOperation({ summary: 'Get available payment methods' })
+  getAvailablePaymentMethods() {
+    return this.paymentService.getAvailablePaymentMethods();
+  }
+
   @Post('verify/:transactionId')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
@@ -101,11 +107,5 @@ export class PaymentController {
       transactionId,
       body?.reason || 'Payment cancelled or declined by user',
     );
-  }
-
-  @Get('available-payment-methods')
-  @ApiOperation({ summary: 'Get available payment methods' })
-  getAvailablePaymentMethods() {
-    return this.paymentService.getAvailablePaymentMethods();
   }
 }
