@@ -1,4 +1,8 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -31,7 +35,7 @@ export class AddressService {
 
   async findAllByUser(userId: string) {
     if (!Types.ObjectId.isValid(userId)) {
-      throw new Error('Invalid user ID');
+      throw new BadRequestException('Invalid user ID');
     }
     const addresses = await this.addressModel
       .find({ userId })
@@ -40,50 +44,70 @@ export class AddressService {
     return addresses;
   }
 
-  async findOne(id: string) {
-    const address = await this.addressModel.findById(id).exec();
-    if (!address) throw new Error('Address not found');
+  /**
+   * `ownerId` scopes the lookup to one user's addresses; pass `null` only for
+   * admins, who may act on any address.
+   */
+  private ownedFilter(id: string, ownerId: string | null) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('Invalid address ID');
+    }
+    return ownerId === null
+      ? { _id: new Types.ObjectId(id) }
+      : { _id: new Types.ObjectId(id), userId: new Types.ObjectId(ownerId) };
+  }
+
+  async findOne(id: string, ownerId: string | null) {
+    const address = await this.addressModel
+      .findOne(this.ownedFilter(id, ownerId))
+      .exec();
+    if (!address) throw new NotFoundException('Address not found');
     return address;
   }
 
-  async update(id: string, updateAddressDto: UpdateAddressDto) {
-    const updated = await this.addressModel.findByIdAndUpdate(
-      id,
-      updateAddressDto,
-      {
-        new: true,
-      },
+  async update(
+    id: string,
+    updateAddressDto: UpdateAddressDto,
+    ownerId: string | null,
+  ) {
+    // Never let an update move the address to another user.
+    const { userId: _ignored, ...changes } = updateAddressDto as
+      UpdateAddressDto & { userId?: string };
+    const updated = await this.addressModel.findOneAndUpdate(
+      this.ownedFilter(id, ownerId),
+      changes,
+      { new: true },
     );
-    if (!updated) throw new Error('Address not found');
+    if (!updated) throw new NotFoundException('Address not found');
     return updated;
   }
 
-  async remove(id: string) {
-    const deleted = await this.addressModel.findByIdAndDelete(id);
-    if (!deleted) throw new Error('Address not found');
+  async remove(id: string, ownerId: string | null) {
+    const deleted = await this.addressModel.findOneAndDelete(
+      this.ownedFilter(id, ownerId),
+    );
+    if (!deleted) throw new NotFoundException('Address not found');
     return { message: 'Address deleted successfully' };
   }
 
   async setDefaultAddress(userId: string, addressId: string) {
     if (!Types.ObjectId.isValid(userId) || !Types.ObjectId.isValid(addressId)) {
-      throw new Error('Invalid user ID or address ID');
+      throw new BadRequestException('Invalid user ID or address ID');
     }
+
+    const address = await this.addressModel.findOne(
+      this.ownedFilter(addressId, userId),
+    );
+    if (!address) throw new NotFoundException('Address not found');
 
     // Unset previous default address
     await this.addressModel.updateMany(
-      { userId: userId, isDefault: true },
+      { userId: address.userId, isDefault: true },
       { isDefault: false },
     );
 
-    // Set new default address
-    const updated = await this.addressModel.findByIdAndUpdate(
-      addressId,
-      { isDefault: true },
-      { new: true },
-    );
-
-    if (!updated) throw new Error('Address not found');
-    return updated;
+    address.isDefault = true;
+    return address.save();
   }
 
   @OnEvent(UserEvents.VALIDATE_ADDRESS)
