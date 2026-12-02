@@ -20,6 +20,7 @@ import {
   IssuePriority,
   IssueStatus,
 } from './schemas/issue.schema';
+import { escapeRegex } from 'src/utils/helpers';
 
 @Injectable()
 export class IssueService {
@@ -142,7 +143,7 @@ export class IssueService {
     }
 
     if (query.search && query.search.trim()) {
-      const searchRegex = new RegExp(query.search.trim(), 'i');
+      const searchRegex = new RegExp(escapeRegex(query.search.trim()), 'i');
       filter.$or = [
         { issueNumber: searchRegex },
         { subject: searchRegex },

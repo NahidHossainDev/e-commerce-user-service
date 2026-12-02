@@ -13,7 +13,7 @@ import {
   ImageDetachedEvent,
   MediaEvent,
 } from '../../../common/events/media.events';
-import { paginationHelpers, pick } from '../../../utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from '../../../utils/helpers';
 import { extractMediaIdFromUrl } from '../../../utils/helpers/media-helper';
 import { getPaginatedData } from '../../../utils/mongodb/getPaginatedData';
 import { generateSKU, generateSlug } from '../../../utils/product-helper';
@@ -591,7 +591,7 @@ export class ProductService {
     // 3. Search Filter (searchTerm)
     if (query.searchTerm && query.searchTerm.trim()) {
       const term = query.searchTerm.trim();
-      const regex = new RegExp(term, 'i');
+      const regex = new RegExp(escapeRegex(term), 'i');
       const searchConditions: any[] = [
         { title: { $regex: regex } },
         { description: { $regex: regex } },

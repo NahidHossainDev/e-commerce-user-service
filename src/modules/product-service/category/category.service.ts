@@ -12,7 +12,7 @@ import {
   ImageDetachedEvent,
   MediaEvent,
 } from 'src/common/events/media.events';
-import { createSlug, paginationHelpers, pick } from 'src/utils/helpers';
+import { createSlug, escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { extractMediaIdFromUrl } from 'src/utils/helpers/media-helper';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import {
@@ -142,7 +142,7 @@ export class CategoryService {
 
     if (filterQuery.searchTerm) {
       filterQuery.$or = categorySearchableFields.map((field) => ({
-        [field]: { $regex: filterQuery.searchTerm, $options: 'i' },
+        [field]: { $regex: escapeRegex(filterQuery.searchTerm), $options: 'i' },
       }));
       delete filterQuery.searchTerm;
     }

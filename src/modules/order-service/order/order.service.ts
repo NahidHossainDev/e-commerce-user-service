@@ -30,7 +30,7 @@ import { CouponService } from 'src/modules/order-service/coupon/coupon.service';
 import { CouponDocument } from 'src/modules/order-service/coupon/schemas/coupon.schema';
 import { DeliveryConfigService } from '../delivery/delivery-config.service';
 import { WalletService } from '../../payment-service/wallet/wallet.service';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import {
   OrderCreatedEvent,
@@ -446,7 +446,7 @@ export class OrderService {
 
     if (searchTerm) {
       filterQuery['$or'] = orderSearchableFields.map((field) => ({
-        [field]: { $regex: searchTerm, $options: 'i' },
+        [field]: { $regex: escapeRegex(searchTerm), $options: 'i' },
       }));
     }
 

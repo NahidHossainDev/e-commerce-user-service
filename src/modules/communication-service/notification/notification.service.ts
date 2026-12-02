@@ -13,7 +13,7 @@ import {
   User,
   UserDocument,
 } from 'src/modules/user-service/user/user.schema';
-import { paginationHelpers } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import {
   AdminNotificationQueryDto,
@@ -115,8 +115,8 @@ export class NotificationService {
 
     if (query.searchTerm) {
       filterQuery.$or = [
-        { title: { $regex: query.searchTerm, $options: 'i' } },
-        { message: { $regex: query.searchTerm, $options: 'i' } },
+        { title: { $regex: escapeRegex(query.searchTerm), $options: 'i' } },
+        { message: { $regex: escapeRegex(query.searchTerm), $options: 'i' } },
       ];
     }
 
@@ -325,8 +325,8 @@ export class NotificationService {
 
     if (query.searchTerm) {
       filterQuery.$or = [
-        { title: { $regex: query.searchTerm, $options: 'i' } },
-        { message: { $regex: query.searchTerm, $options: 'i' } },
+        { title: { $regex: escapeRegex(query.searchTerm), $options: 'i' } },
+        { message: { $regex: escapeRegex(query.searchTerm), $options: 'i' } },
       ];
     }
 

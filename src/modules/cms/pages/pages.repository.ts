@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, FilterQuery, Model, Types } from 'mongoose';
 import { IPaginatedResponse } from 'src/common/interface';
-import { paginationHelpers } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { CreateCmsPageDto, QueryCmsPageDto, UpdateCmsPageDto } from './dto/page.dto';
 import { CmsPage, CmsPageDocument } from './schemas/page.schema';
@@ -82,8 +82,8 @@ export class CmsPagesRepository {
     }
     if (queryDto.searchTerm) {
       filterQuery.$or = [
-        { title: { $regex: queryDto.searchTerm, $options: 'i' } },
-        { slug: { $regex: queryDto.searchTerm, $options: 'i' } },
+        { title: { $regex: escapeRegex(queryDto.searchTerm), $options: 'i' } },
+        { slug: { $regex: escapeRegex(queryDto.searchTerm), $options: 'i' } },
       ];
     }
 

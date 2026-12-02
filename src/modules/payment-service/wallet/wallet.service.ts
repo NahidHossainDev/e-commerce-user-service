@@ -6,7 +6,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, FilterQuery, Model, Types } from 'mongoose';
 import { IPaginatedResponse, PaymentStatus } from 'src/common/interface';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { generateWalletTransactionId } from '../payment/utils/payment.utils';
 import {
@@ -249,7 +249,7 @@ export class WalletService {
     if (isSuccessOnly) filterQuery.status = PaymentStatus.PAID;
 
     if (searchTerm) {
-      filterQuery.description = { $regex: searchTerm, $options: 'i' };
+      filterQuery.description = { $regex: escapeRegex(searchTerm), $options: 'i' };
     }
 
     const pagination = paginationHelpers.calculatePagination(paginateQueries);

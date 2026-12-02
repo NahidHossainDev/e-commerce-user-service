@@ -76,7 +76,7 @@ export class CouponService {
 
     if (searchTerm) {
       filterQuery['$or'] = couponSearchableFields.map((field) => ({
-        [field]: { $regex: searchTerm, $options: 'i' },
+        [field]: { $regex: escapeRegex(searchTerm), $options: 'i' },
       }));
     }
 

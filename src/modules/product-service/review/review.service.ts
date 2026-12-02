@@ -6,7 +6,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { CreateReviewDto } from './dto/create-review.dto';
 import { ReviewQueryOptionsDto } from './dto/review-query-options.dto';
@@ -72,7 +72,7 @@ export class ReviewService {
 
     if (filterQuery.searchTerm) {
       filterQuery.$or = reviewSearchableFields.map((field) => ({
-        [field]: { $regex: filterQuery.searchTerm, $options: 'i' },
+        [field]: { $regex: escapeRegex(filterQuery.searchTerm), $options: 'i' },
       }));
       delete filterQuery.searchTerm;
     }
