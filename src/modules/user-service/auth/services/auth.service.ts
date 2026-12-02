@@ -381,7 +381,8 @@ export class AuthService {
   }
 
   async logout(userId: string) {
-    return this.userService.updateRefreshToken(userId, null);
+    const user = await this.userService.updateRefreshToken(userId, null);
+    return { acknowledged: true, modifiedCount: user ? 1 : 0 };
   }
 
   async refreshTokens(refreshToken: string) {
@@ -502,8 +503,7 @@ export class AuthService {
 
   async getMe(userId: string) {
     const user = await this.userService.findOne(userId);
-    return user;
-    // return this.sanitizeUser(user);
+    return this.sanitizeUser(user);
   }
 
   private async createVerificationToken(

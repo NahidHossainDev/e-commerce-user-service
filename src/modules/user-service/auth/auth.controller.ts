@@ -117,9 +117,7 @@ export class AuthController {
   async logout(
     @Request() req: { user: UserDocument },
   ): Promise<LogoutResponseDto> {
-    return (await this.authService.logout(
-      req.user._id.toString(),
-    )) as unknown as LogoutResponseDto;
+    return await this.authService.logout(req.user._id.toString());
   }
 
   // ---------------------------------------------------------------------------
