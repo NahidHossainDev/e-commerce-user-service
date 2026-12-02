@@ -14,6 +14,7 @@ export interface Config {
   dbURL: string;
   natsURL: string;
   jwtSecretKey: string;
+  jwtRefreshSecretKey: string;
   jwtExpire: string;
   redisHost: string;
   redisPort: number;
@@ -73,6 +74,7 @@ const getConfig = (): Config => {
     PORT,
     NODE_ENV: env,
     JWT_SECRET_KEY: jwtSecretKey,
+    JWT_REFRESH_SECRET_KEY: jwtRefreshSecretKey,
     JWT_EXPIRE_LIMIT: jwtExpire,
     REDIS_PORT: redisPort,
     REDIS_HOST: redisHost,
@@ -130,6 +132,9 @@ const getConfig = (): Config => {
     env,
     natsURL,
     jwtSecretKey,
+    // Optional: defaults to a key derived from JWT_SECRET_KEY so refresh
+    // tokens never verify as access tokens.
+    jwtRefreshSecretKey: jwtRefreshSecretKey || `${jwtSecretKey}:refresh`,
     exportSwagger,
     jwtExpire: jwtExpire || '1h',
     redisHost,
