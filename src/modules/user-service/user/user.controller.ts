@@ -6,13 +6,16 @@ import {
   Param,
   Patch,
   Post,
+  ForbiddenException,
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { CurrentUser } from 'src/common/decorators';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/common/guards/roles.guard';
+import { hasRole, isAdminUser } from 'src/common/guards/user-roles.util';
 import { ApiWrappedResponse } from 'src/utils/response/swagger.helper';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
@@ -21,8 +24,14 @@ import {
   PaginatedUsersResponseDto,
   UserResponseDto,
 } from './dto/user-response.dto';
-import { UserRole } from './user.schema';
+import { UserDocument, UserRole } from './user.schema';
 import { UserService } from './user.service';
+
+function assertSelfOrAdmin(user: UserDocument, id: string): void {
+  if (user._id.toString() !== id && !isAdminUser(user)) {
+    throw new ForbiddenException('You can only access your own account');
+  }
+}
 
 @ApiTags('User')
 @ApiBearerAuth()
@@ -64,27 +73,58 @@ export class UserController {
   }
 
   @Get(':id')
-  @ApiOperation({ summary: 'Get a single user by ID' })
+  @ApiOperation({ summary: 'Get a single user by ID (self or admin)' })
   @ApiWrappedResponse({
     status: 200,
     description: 'User found.',
     type: UserResponseDto,
   })
-  async findOne(@Param('id') id: string): Promise<UserResponseDto> {
+  async findOne(
+    @CurrentUser() currentUser: UserDocument,
+    @Param('id') id: string,
+  ): Promise<UserResponseDto> {
+    assertSelfOrAdmin(currentUser, id);
     return (await this.userService.findOne(id)) as unknown as UserResponseDto;
   }
 
   @Patch(':id')
-  @ApiOperation({ summary: 'Update a user by ID' })
+  @ApiOperation({
+    summary:
+      'Update a user by ID. Customers may only update their own email, phoneNumber and profile.',
+  })
   @ApiWrappedResponse({
     status: 200,
     description: 'User updated successfully.',
     type: UserResponseDto,
   })
   async update(
+    @CurrentUser() currentUser: UserDocument,
     @Param('id') id: string,
     @Body() updateUserDto: UpdateUserDto,
   ): Promise<UserResponseDto> {
+    assertSelfOrAdmin(currentUser, id);
+
+    if (!isAdminUser(currentUser)) {
+      // Self-service: drop every privileged field.
+      const { email, phoneNumber, profile } = updateUserDto;
+      updateUserDto = Object.fromEntries(
+        Object.entries({ email, phoneNumber, profile }).filter(
+          ([, v]) => v !== undefined,
+        ),
+      ) as UpdateUserDto;
+    } else if (!hasRole(currentUser, UserRole.SUPER_ADMIN)) {
+      // Plain admins cannot touch SUPER_ADMINs or hand out SUPER_ADMIN.
+      const target = await this.userService.findOne(id);
+      const grantsSuperAdmin =
+        updateUserDto.primaryRole === UserRole.SUPER_ADMIN ||
+        updateUserDto.roles?.some((r) => r.type === UserRole.SUPER_ADMIN);
+      if (target?.primaryRole === UserRole.SUPER_ADMIN || grantsSuperAdmin) {
+        throw new ForbiddenException(
+          'Only a SUPER_ADMIN can manage SUPER_ADMIN accounts',
+        );
+      }
+    }
+
     return (await this.userService.update(
       id,
       updateUserDto,
