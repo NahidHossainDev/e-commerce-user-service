@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { Connection, Model, Types } from 'mongoose';
+import { ClientSession, Connection, Model, Types } from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
 import {
   PaymentCompletedEvent,
@@ -29,6 +29,7 @@ import { CartDocument } from 'src/modules/order-service/cart/schemas/cart.schema
 import { CouponService } from 'src/modules/order-service/coupon/coupon.service';
 import { CouponDocument } from 'src/modules/order-service/coupon/schemas/coupon.schema';
 import { DeliveryConfigService } from '../delivery/delivery-config.service';
+import { WalletService } from '../../payment-service/wallet/wallet.service';
 import { paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import {
@@ -60,6 +61,27 @@ import {
   PaymentStatus,
 } from './schemas/order.schema';
 
+/** Allowed admin/customer order status changes. */
+const ORDER_STATUS_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus[]>> = {
+  [OrderStatus.PENDING]: [OrderStatus.CONFIRMED, OrderStatus.CANCELLED],
+  [OrderStatus.CONFIRMED]: [
+    OrderStatus.PACKED,
+    OrderStatus.SHIPPED,
+    OrderStatus.CANCELLED,
+  ],
+  [OrderStatus.PACKED]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
+  [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED, OrderStatus.RETURNED],
+  [OrderStatus.DELIVERED]: [
+    OrderStatus.RETURN_REQUESTED,
+    OrderStatus.RETURNED,
+    OrderStatus.REFUNDED,
+  ],
+  [OrderStatus.RETURN_REQUESTED]: [OrderStatus.RETURNED, OrderStatus.DELIVERED],
+  [OrderStatus.RETURNED]: [OrderStatus.REFUNDED],
+  [OrderStatus.CANCELLED]: [],
+  [OrderStatus.REFUNDED]: [],
+};
+
 @Injectable()
 export class OrderService {
   constructor(
@@ -69,10 +91,13 @@ export class OrderService {
     private readonly deliveryConfigService: DeliveryConfigService,
     private readonly eventEmitter: EventEmitter2,
     @InjectConnection() private readonly connection: Connection,
+    private readonly walletService: WalletService,
   ) {}
 
   async checkout(userId: string, payload: CheckoutDto): Promise<OrderDocument> {
-    const cart = await this.cartService.getCartDocument(userId);
+    const cart = payload.selectedItems
+      ? await this.cartService.selectExactly(userId, payload.selectedItems)
+      : await this.cartService.getCartDocument(userId);
 
     const eligibleItems = (cart?.items || []).filter(
       (item) => item.isSelected !== false && !item.isOutOfStock,
@@ -180,8 +205,8 @@ export class OrderService {
         );
       }
 
-      // Clear Cart
-      await this.cartService.clearCart(userId, session);
+      // Remove only the ordered items; unselected items stay in the cart.
+      await this.cartService.removeOrderedItems(userId, orderItems, session);
 
       // --- Payment Delegation ---
       const [paymentResult] = (await this.eventEmitter.emitAsync(
@@ -207,6 +232,8 @@ export class OrderService {
       }
 
       // Update Order with payment result
+      savedOrder.billingInfo.walletUsed = paymentResult.walletUsed ?? 0;
+      savedOrder.billingInfo.cashbackUsed = paymentResult.cashbackUsed ?? 0;
       if (paymentResult.status === 'PAID') {
         savedOrder.billingInfo.paymentStatus = PaymentStatus.PAID;
         if (savedOrder.status === OrderStatus.PENDING) {
@@ -281,28 +308,24 @@ export class OrderService {
     const order = await this.orderModel.findById(id);
     if (!order) throw new NotFoundException('Order not found');
 
-    if (order.status === OrderStatus.CANCELLED) {
-      throw new BadRequestException('Order is already cancelled');
+    const allowed = ORDER_STATUS_TRANSITIONS[order.status] ?? [];
+    if (!allowed.includes(dto.status)) {
+      throw new BadRequestException(
+        `Cannot change order status from ${order.status} to ${dto.status}`,
+      );
     }
 
-    order.status = dto.status;
-
-    // Update timestamps based on status
     const now = new Date();
-    switch (dto.status) {
-      case OrderStatus.CONFIRMED:
-        order.confirmedAt = now;
-        break;
-      case OrderStatus.SHIPPED:
-        order.shippedAt = now;
-        break;
-      case OrderStatus.DELIVERED:
-        order.deliveredAt = now;
-        order.billingInfo.paymentStatus = PaymentStatus.PAID; // Assuming COD becomes PAID on delivery
-        break;
-      case OrderStatus.CANCELLED:
+    let refundedToWallet = 0;
+
+    if (dto.status === OrderStatus.CANCELLED) {
+      const session = await this.connection.startSession();
+      session.startTransaction();
+      try {
+        order.status = OrderStatus.CANCELLED;
         order.cancelledAt = now;
         order.cancellationReason = dto.reason || 'No reason provided';
+
         for (const item of order.items) {
           await this.eventEmitter.emitAsync(
             InventoryEvents.ADJUST_STOCK,
@@ -313,28 +336,100 @@ export class OrderService {
               variantSku: item.variantSku,
               referenceId: order.orderId,
               reason: `Order cancellation: ${order.orderId}`,
+              session,
             }),
           );
         }
-        if (order.billingInfo?.appliedCouponId) {
-          await this.couponService.decrementUsage(
-            order.billingInfo.appliedCouponId.toString(),
-            order.userId.toString(),
-            (order._id as Types.ObjectId).toString(),
-          );
-        }
-        break;
+
+        refundedToWallet = await this.refundCancelledOrderToWallet(
+          order,
+          session,
+        );
+
+        await order.save({ session });
+        await session.commitTransaction();
+      } catch (error) {
+        await session.abortTransaction();
+        throw error;
+      } finally {
+        await session.endSession();
+      }
+
+      if (order.billingInfo?.appliedCouponId) {
+        await this.couponService.decrementUsage(
+          order.billingInfo.appliedCouponId.toString(),
+          order.userId.toString(),
+          (order._id as Types.ObjectId).toString(),
+        );
+      }
+    } else {
+      order.status = dto.status;
+      switch (dto.status) {
+        case OrderStatus.CONFIRMED:
+          order.confirmedAt = now;
+          break;
+        case OrderStatus.SHIPPED:
+          order.shippedAt = now;
+          break;
+        case OrderStatus.DELIVERED:
+          order.deliveredAt = now;
+          if (order.billingInfo.paymentMethod === PaymentMethod.COD) {
+            // Cash collected on delivery.
+            order.billingInfo.paymentStatus = PaymentStatus.PAID;
+          }
+          break;
+      }
+      await order.save();
     }
 
-    const updatedOrder = await order.save();
     void this.eventEmitter.emit(OrderEvents.ORDER_STATUS_UPDATED, {
-      orderId: updatedOrder.orderId,
-      userId: updatedOrder.userId?.toString(),
-      status: updatedOrder.status,
-      reason: updatedOrder.cancellationReason,
+      orderId: order.orderId,
+      userId: order.userId?.toString(),
+      status: order.status,
+      reason: order.cancellationReason,
+      refundedToWallet,
     });
 
-    return updatedOrder;
+    return order;
+  }
+
+  /**
+   * A cancelled order gives back what the customer already paid (online
+   * payment and/or wallet) as wallet balance. No payment gateway refunds
+   * exist yet. Returns the credited amount.
+   */
+  private async refundCancelledOrderToWallet(
+    order: OrderDocument,
+    session: ClientSession,
+  ): Promise<number> {
+    const billing = order.billingInfo;
+    const fromWallet = (billing.walletUsed || 0) + (billing.cashbackUsed || 0);
+    // Whatever was not covered by wallet/cashback was paid online, but only
+    // once the payment succeeded (COD is never collected before delivery).
+    const paidOnline =
+      billing.paymentMethod !== PaymentMethod.COD &&
+      (billing.paymentStatus === PaymentStatus.PAID ||
+        billing.paymentStatus === PaymentStatus.SUCCESS)
+        ? Math.max(0, (billing.payableAmount || 0) - fromWallet)
+        : 0;
+    const amount =
+      Math.round(
+        (paidOnline + (billing.walletUsed || 0) + (billing.cashbackUsed || 0)) *
+          100,
+      ) / 100;
+    if (amount <= 0) return 0;
+
+    await this.walletService.creditRefund(
+      order.userId.toString(),
+      amount,
+      `ORDER-CANCEL-${order.orderId}`,
+      session,
+    );
+    order.totalRefundedAmount = (order.totalRefundedAmount || 0) + amount;
+    if (paidOnline > 0) {
+      billing.paymentStatus = PaymentStatus.REFUNDED;
+    }
+    return amount;
   }
 
   async findAll(
@@ -698,6 +793,31 @@ export class OrderService {
       : await this.orderModel.findOne({ orderId: event.orderId });
 
     if (!order) return;
+
+    if (order.status === OrderStatus.CANCELLED) {
+      // Paid after the customer cancelled (e.g. simulator page left open):
+      // give the money back as wallet balance.
+      if (order.billingInfo.paymentStatus === PaymentStatus.REFUNDED) return;
+      const session = await this.connection.startSession();
+      try {
+        await session.withTransaction(async () => {
+          await this.walletService.creditRefund(
+            order.userId.toString(),
+            event.amount,
+            `ORDER-CANCEL-${order.orderId}`,
+            session,
+          );
+          order.billingInfo.paymentStatus = PaymentStatus.REFUNDED;
+          order.billingInfo.paymentTransactionId = event.transactionId;
+          order.totalRefundedAmount =
+            (order.totalRefundedAmount || 0) + event.amount;
+          await order.save({ session });
+        });
+      } finally {
+        await session.endSession();
+      }
+      return;
+    }
 
     order.billingInfo.paymentStatus = PaymentStatus.PAID;
     order.billingInfo.paymentTransactionId = event.transactionId;

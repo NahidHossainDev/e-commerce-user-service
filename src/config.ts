@@ -14,6 +14,7 @@ export interface Config {
   dbURL: string;
   natsURL: string;
   jwtSecretKey: string;
+  jwtRefreshSecretKey: string;
   jwtExpire: string;
   redisHost: string;
   redisPort: number;
@@ -58,6 +59,15 @@ export interface Config {
     };
     frontendAppUrl: string;
   };
+  sms: {
+    /** Only 'console' (logs the OTP, for development) exists today. */
+    provider: 'console' | '';
+  };
+  sslcommerz: {
+    storeId: string;
+    storePassword: string;
+    sandbox: boolean;
+  };
 }
 
 dotenv.config();
@@ -68,6 +78,7 @@ const getConfig = (): Config => {
     PORT,
     NODE_ENV: env,
     JWT_SECRET_KEY: jwtSecretKey,
+    JWT_REFRESH_SECRET_KEY: jwtRefreshSecretKey,
     JWT_EXPIRE_LIMIT: jwtExpire,
     REDIS_PORT: redisPort,
     REDIS_HOST: redisHost,
@@ -96,6 +107,10 @@ const getConfig = (): Config => {
     FACEBOOK_CALLBACK_URL: facebookCallbackUrl,
     FRONTEND_APP_URL: frontendAppUrl,
     EXPORT_SWAGGER: exportSwagger,
+    SMS_PROVIDER: smsProvider,
+    SSLCOMMERZ_STORE_ID: sslcommerzStoreId,
+    SSLCOMMERZ_STORE_PASSWORD: sslcommerzStorePassword,
+    SSLCOMMERZ_SANDBOX: sslcommerzSandbox,
   } = process.env;
 
   if (!dbURL) throw new Error('DataBase url is required');
@@ -122,6 +137,9 @@ const getConfig = (): Config => {
     env,
     natsURL,
     jwtSecretKey,
+    // Optional: defaults to a key derived from JWT_SECRET_KEY so refresh
+    // tokens never verify as access tokens.
+    jwtRefreshSecretKey: jwtRefreshSecretKey || `${jwtSecretKey}:refresh`,
     exportSwagger,
     jwtExpire: jwtExpire || '1h',
     redisHost,
@@ -181,6 +199,14 @@ const getConfig = (): Config => {
         callbackUrl: facebookCallbackUrl || '',
       },
       frontendAppUrl: frontendAppUrl || 'http://localhost:3001',
+    },
+    sms: {
+      provider: smsProvider === 'console' ? 'console' : '',
+    },
+    sslcommerz: {
+      storeId: sslcommerzStoreId || '',
+      storePassword: sslcommerzStorePassword || '',
+      sandbox: sslcommerzSandbox !== 'false',
     },
   };
 };

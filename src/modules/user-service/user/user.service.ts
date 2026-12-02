@@ -1,14 +1,14 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Model } from 'mongoose';
+import { ClientSession, FilterQuery, Model } from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
 import {
   ImageAttachedEvent,
   ImageDetachedEvent,
   MediaEvent,
 } from 'src/common/events/media.events';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { extractMediaIdFromUrl } from 'src/utils/helpers/media-helper';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -44,7 +44,18 @@ export class UserService {
 
   async findAll(query: UserQueryOptions) {
     const paginateQueries = pick(query, paginateOptions);
-    const filters = pick(query, ['searchTerm']);
+    const filters: FilterQuery<UserDocument> = {};
+
+    if (query.searchTerm) {
+      const term = escapeRegex(query.searchTerm);
+      filters.$or = [
+        { email: { $regex: term, $options: 'i' } },
+        { phoneNumber: { $regex: term, $options: 'i' } },
+        { 'profile.fullName': { $regex: term, $options: 'i' } },
+      ];
+    }
+    if (query.gender) filters['profile.gender'] = query.gender;
+    if (query.userRole) filters.primaryRole = query.userRole;
 
     const pagination = paginationHelpers.calculatePagination(paginateQueries);
 

@@ -7,14 +7,14 @@ import {
   Patch,
   Post,
   Query,
-  UnauthorizedException,
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from 'src/common/decorators';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/common/guards/roles.guard';
-import { IAuthUser } from 'src/common/interface';
+import { isAdminUser } from 'src/common/guards/user-roles.util';
+import { UserDocument } from 'src/modules/user-service/user/user.schema';
 import { ApiWrappedResponse } from 'src/utils/response/swagger.helper';
 import { AddressService } from './address.service';
 import {
@@ -23,6 +23,11 @@ import {
 } from './dto/address-response.dto';
 import { CreateAddressDto } from './dto/create-address.dto';
 import { UpdateAddressDto } from './dto/update-address.dto';
+
+/** Customers are scoped to their own addresses; admins (null) are not. */
+function ownerScope(user: UserDocument): string | null {
+  return isAdminUser(user) ? null : user._id.toString();
+}
 
 @ApiTags('Address')
 @ApiBearerAuth()
@@ -39,13 +44,14 @@ export class AddressController {
     type: AddressResponseDto,
   })
   async create(
-    @CurrentUser() user: IAuthUser,
+    @CurrentUser() user: UserDocument,
     @Body() createAddressDto: CreateAddressDto,
   ): Promise<AddressResponseDto> {
-    const userId = createAddressDto.userId || user?.id;
-    if (!userId) {
-      throw new UnauthorizedException('User ID not provided');
-    }
+    // Only admins may create an address for someone else.
+    const userId =
+      isAdminUser(user) && createAddressDto.userId
+        ? createAddressDto.userId
+        : user._id.toString();
     return (await this.addressService.create({
       ...createAddressDto,
       userId,
@@ -61,13 +67,12 @@ export class AddressController {
     isArray: true,
   })
   async findAll(
-    @CurrentUser() user: IAuthUser,
+    @CurrentUser() user: UserDocument,
     @Query('userId') userId?: string,
   ): Promise<AddressResponseDto[]> {
-    const targetUserId = userId || user?.id;
-    if (!targetUserId) {
-      throw new UnauthorizedException('User ID not provided');
-    }
+    // Only admins may list another user's addresses.
+    const targetUserId =
+      isAdminUser(user) && userId ? userId : user._id.toString();
     return (await this.addressService.findAllByUser(
       targetUserId,
     )) as unknown as AddressResponseDto[];
@@ -81,14 +86,11 @@ export class AddressController {
     type: AddressResponseDto,
   })
   async setDefault(
-    @CurrentUser() user: IAuthUser,
+    @CurrentUser() user: UserDocument,
     @Param('id') id: string,
   ): Promise<AddressResponseDto> {
-    if (!user?.id) {
-      throw new UnauthorizedException('User ID not provided');
-    }
     return (await this.addressService.setDefaultAddress(
-      user.id,
+      user._id.toString(),
       id,
     )) as unknown as AddressResponseDto;
   }
@@ -101,11 +103,12 @@ export class AddressController {
     type: AddressResponseDto,
   })
   async findOne(
-    @CurrentUser() user: IAuthUser,
+    @CurrentUser() user: UserDocument,
     @Param('id') id: string,
   ): Promise<AddressResponseDto> {
     return (await this.addressService.findOne(
       id,
+      ownerScope(user),
     )) as unknown as AddressResponseDto;
   }
 
@@ -117,13 +120,14 @@ export class AddressController {
     type: AddressResponseDto,
   })
   async update(
-    @CurrentUser() user: IAuthUser,
+    @CurrentUser() user: UserDocument,
     @Param('id') id: string,
     @Body() updateAddressDto: UpdateAddressDto,
   ): Promise<AddressResponseDto> {
     return (await this.addressService.update(
       id,
       updateAddressDto,
+      ownerScope(user),
     )) as unknown as AddressResponseDto;
   }
 
@@ -135,11 +139,12 @@ export class AddressController {
     type: AddressMessageResponseDto,
   })
   async remove(
-    @CurrentUser() user: IAuthUser,
+    @CurrentUser() user: UserDocument,
     @Param('id') id: string,
   ): Promise<AddressMessageResponseDto> {
     return (await this.addressService.remove(
       id,
+      ownerScope(user),
     )) as unknown as AddressMessageResponseDto;
   }
 }

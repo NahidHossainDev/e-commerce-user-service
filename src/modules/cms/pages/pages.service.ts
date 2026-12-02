@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
+import { createHmac, timingSafeEqual } from 'crypto';
+import { config } from 'src/config';
 import { Connection, Types } from 'mongoose';
 import { IPaginatedResponse } from 'src/common/interface';
 import { createSlug } from 'src/utils/helpers/slug.helper';
@@ -13,6 +15,8 @@ import { CmsPageStatus, CmsPageType } from './enums/page.enum';
 import { CreateCmsPageDto, QueryCmsPageDto, UpdateCmsPageDto } from './dto/page.dto';
 import { CmsPagesRepository } from './pages.repository';
 import { CmsPageDocument } from './schemas/page.schema';
+
+const PREVIEW_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class CmsPagesService {
@@ -256,12 +260,29 @@ export class CmsPagesService {
 
   // ================= PREVIEW TOKEN SYSTEM =================
 
+  /**
+   * Signed, expiring preview token: `<expiresAtMs>.<HMAC-SHA256(pageId:expiresAtMs)>`.
+   * Keyed with a secret derived from JWT_SECRET_KEY, so it cannot be forged.
+   */
   generatePreviewToken(pageId: string): string {
-    const secret = 'CMS-PREVIEW-SYSTEM-SECRET-KEY';
-    return Buffer.from(`${pageId}:${secret}`).toString('base64');
+    const expiresAt = Date.now() + PREVIEW_TOKEN_TTL_MS;
+    return `${expiresAt}.${this.signPreview(pageId, expiresAt)}`;
   }
 
   validatePreviewToken(pageId: string, token: string): boolean {
-    return token === this.generatePreviewToken(pageId);
+    const [expiresRaw, signature] = String(token).split('.');
+    const expiresAt = Number(expiresRaw);
+    if (!signature || !Number.isFinite(expiresAt) || expiresAt < Date.now()) {
+      return false;
+    }
+    const expected = Buffer.from(this.signPreview(pageId, expiresAt));
+    const given = Buffer.from(signature);
+    return expected.length === given.length && timingSafeEqual(expected, given);
+  }
+
+  private signPreview(pageId: string, expiresAt: number): string {
+    return createHmac('sha256', `${config.jwtSecretKey}:cms-preview`)
+      .update(`${pageId}:${expiresAt}`)
+      .digest('base64url');
   }
 }

@@ -9,7 +9,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { ClientSession, FilterQuery, Model, Types } from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
 import { IPaginatedResponse, OrderStatus } from 'src/common/interface';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { Order, OrderDocument } from '../order/schemas/order.schema';
 import {
@@ -505,16 +505,17 @@ export class CouponService {
     query: CouponUsageQueryOptions,
   ): Promise<IPaginatedResponse<CouponUsageDocument>> {
     const paginateQueries = pick(query, paginateOptions);
-    const { searchTerm, ...remainingFilters } = query;
+    const { searchTerm } = query;
 
     const filterQuery: FilterQuery<CouponUsageDocument> = {};
 
     if (searchTerm) {
+      const term = escapeRegex(searchTerm);
       const matchedCoupons = await this.couponModel
         .find({
           $or: [
-            { code: { $regex: searchTerm, $options: 'i' } },
-            { name: { $regex: searchTerm, $options: 'i' } },
+            { code: { $regex: term, $options: 'i' } },
+            { name: { $regex: term, $options: 'i' } },
           ],
         })
         .select('_id');
@@ -522,16 +523,16 @@ export class CouponService {
 
       filterQuery['$or'] = [
         { couponId: { $in: couponIds } },
-        { orderCode: { $regex: searchTerm, $options: 'i' } },
+        { orderCode: { $regex: term, $options: 'i' } },
       ];
     }
 
-    if (Object.keys(remainingFilters).length) {
-      filterQuery['$and'] = Object.entries(remainingFilters).map(
-        ([key, value]) => ({
-          [key]: value,
-        }),
-      );
+    // Explicit whitelist: never spread pagination/sort keys into the filter.
+    if (query.userId && Types.ObjectId.isValid(query.userId)) {
+      filterQuery.userId = new Types.ObjectId(query.userId);
+    }
+    if (query.couponId && Types.ObjectId.isValid(query.couponId)) {
+      filterQuery.couponId = new Types.ObjectId(query.couponId);
     }
 
     const pagination = paginationHelpers.calculatePagination(paginateQueries);

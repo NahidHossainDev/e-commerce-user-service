@@ -8,8 +8,13 @@ import {
   Param,
   Patch,
   Post,
+  UseGuards,
 } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Roles } from 'src/common/decorators/roles.decorator';
+import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { RolesGuard } from 'src/common/guards/roles.guard';
+import { UserRole } from 'src/common/interface';
 import { ApiWrappedResponse } from 'src/utils/response/swagger.helper';
 import { CmsComponentsService } from './components.service';
 import { COMPONENT_REGISTRY } from './constants/component.constants';
@@ -21,6 +26,9 @@ import {
 import { CmsComponent } from './schemas/component.schema';
 
 @ApiTags('Admin CMS Components')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 @Controller()
 export class AdminCmsComponentsController {
   constructor(private readonly componentsService: CmsComponentsService) {}

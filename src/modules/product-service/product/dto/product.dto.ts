@@ -7,6 +7,7 @@ import {
   IsEnum,
   IsMongoId,
   IsNotEmpty,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -148,6 +149,16 @@ export class ProductVariantDto {
   @IsBoolean()
   @IsOptional()
   isAvailable?: boolean;
+
+  @ApiProperty({
+    description: 'Variant stock. Synced to inventory variantStock.',
+    required: false,
+    default: 0,
+  })
+  @IsInt()
+  @Min(0)
+  @IsOptional()
+  stock?: number;
 }
 
 export class PerishableInfoDto {

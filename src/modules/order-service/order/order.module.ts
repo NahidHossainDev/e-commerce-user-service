@@ -1,3 +1,4 @@
+import { WalletModule } from '../../payment-service/wallet/wallet.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { CartModule } from 'src/modules/order-service/cart/cart.module';
@@ -17,6 +18,7 @@ import { Order, OrderSchema } from './schemas/order.schema';
     CartModule,
     CouponModule,
     DeliveryConfigModule,
+    WalletModule,
   ],
   controllers: [OrderController, AdminOrderController],
   providers: [OrderService],

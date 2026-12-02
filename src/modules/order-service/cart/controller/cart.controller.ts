@@ -20,6 +20,7 @@ import {
   CheckoutPreviewDto,
   MergeCartRequestDto,
   UpdateCartItemDto,
+  SelectCartItemsDto,
 } from '../dto/cart.dto';
 
 @ApiTags('Cart')
@@ -67,6 +68,18 @@ export class CartController {
       throw new UnauthorizedException('Authentication required');
     }
     return this.cartService.updateItemQuantity(user.id, itemId, dto);
+  }
+
+  @Patch('select')
+  @ApiOperation({ summary: 'Select or deselect cart items for checkout' })
+  selectItems(
+    @CurrentUser() user: IAuthUser,
+    @Body() dto: SelectCartItemsDto,
+  ) {
+    if (!user?.id) {
+      throw new UnauthorizedException('Authentication required');
+    }
+    return this.cartService.setItemSelection(user.id, dto.items);
   }
 
   @Delete('remove/:itemId')

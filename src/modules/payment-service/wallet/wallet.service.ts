@@ -8,7 +8,7 @@ import { ClientSession, FilterQuery, Model, Types } from 'mongoose';
 import { IPaginatedResponse, PaymentStatus } from 'src/common/interface';
 import { paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
-import { generateTransactionId } from '../payment/utils/payment.utils';
+import { generateWalletTransactionId } from '../payment/utils/payment.utils';
 import {
   AdminWalletQueryDto,
   BalanceAdjustmentDto,
@@ -65,7 +65,7 @@ export class WalletService {
     dto: TopUpRequestDto,
   ): Promise<WalletTransactionDocument> {
     const wallet = await this.getWallet(userId);
-    const transactionId = 'WLT-' + generateTransactionId().split('-')[1];
+    const transactionId = generateWalletTransactionId('WLT');
 
     const transaction = new this.transactionModel({
       walletId: wallet._id,
@@ -143,7 +143,7 @@ export class WalletService {
       throw new InternalServerErrorException('Failed to update wallet balance');
     }
 
-    const transactionId = 'WLT-' + generateTransactionId().split('-')[1];
+    const transactionId = generateWalletTransactionId('WLT');
 
     const transaction = new this.transactionModel({
       walletId: updatedWallet._id,
@@ -171,7 +171,7 @@ export class WalletService {
     session?: ClientSession,
   ): Promise<WalletTransactionDocument> {
     const wallet = await this.getWallet(userId);
-    const transactionId = 'WLT-' + generateTransactionId().split('-')[1];
+    const transactionId = generateWalletTransactionId('WLT');
 
     await this.walletModel.findOneAndUpdate(
       { userId: new Types.ObjectId(userId) },
@@ -190,6 +190,40 @@ export class WalletService {
       status: PaymentStatus.PAID,
       description: `Cashback For Order Id: ${orderId}`,
       referenceId: orderId,
+    });
+
+    return await transaction.save({ session });
+  }
+
+  /** Credit an approved refund to the user's deposit balance. */
+  async creditRefund(
+    userId: string,
+    amount: number,
+    refundId: string,
+    session?: ClientSession,
+  ): Promise<WalletTransactionDocument> {
+    if (!(amount > 0)) {
+      throw new BadRequestException('Refund amount must be positive');
+    }
+    const wallet = await this.getWallet(userId);
+
+    await this.walletModel.findOneAndUpdate(
+      { _id: wallet._id },
+      { $inc: { depositBalance: amount } },
+      { session, new: true },
+    );
+
+    const transaction = new this.transactionModel({
+      walletId: wallet._id,
+      userId: new Types.ObjectId(userId),
+      transactionId: generateWalletTransactionId('WLT'),
+      amount,
+      type: WalletTransactionType.CREDIT,
+      source: WalletTransactionSource.REFUND,
+      balanceType: WalletBalanceType.DEPOSIT,
+      status: PaymentStatus.PAID,
+      description: `Refund: ${refundId}`,
+      referenceId: refundId,
     });
 
     return await transaction.save({ session });
@@ -291,7 +325,7 @@ export class WalletService {
     const transaction = new this.transactionModel({
       walletId: updatedWallet._id,
       userId: new Types.ObjectId(userId),
-      transactionId: 'ADM-' + generateTransactionId().split('-')[1],
+      transactionId: generateWalletTransactionId('ADM'),
       amount,
       type,
       source: WalletTransactionSource.ADMIN_ADJUSTMENT,

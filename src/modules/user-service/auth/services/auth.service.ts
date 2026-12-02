@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
+import { createHash, randomUUID } from 'crypto';
 import { config } from 'src/config';
 import { UserService } from 'src/modules/user-service/user/user.service';
 import { AUTH_CONSTANTS } from '../constants/auth.constants';
@@ -383,12 +384,15 @@ export class AuthService {
   }
 
   async refreshTokens(refreshToken: string) {
-    let payload;
+    let payload: { sub?: string; typ?: string };
     try {
       payload = this.jwtService.verify(refreshToken, {
-        secret: config.jwtSecretKey,
+        secret: config.jwtRefreshSecretKey,
       });
     } catch {
+      throw new UnauthorizedException('Invalid Refresh Token');
+    }
+    if (payload.typ !== 'refresh' || !payload.sub) {
       throw new UnauthorizedException('Invalid Refresh Token');
     }
 
@@ -398,7 +402,7 @@ export class AuthService {
     }
 
     const refreshTokenMatches = await bcrypt.compare(
-      refreshToken,
+      this.digestToken(refreshToken),
       user.security.refreshTokenHash,
     );
     if (!refreshTokenMatches) {
@@ -406,34 +410,15 @@ export class AuthService {
     }
 
     // Rotate tokens
-    const newPayload = {
-      sub: user._id,
-      email: user.email,
-      role: user.primaryRole,
-    };
-    const accessToken = this.jwtService.sign(newPayload);
-    const newRefreshToken = this.jwtService.sign(
-      { ...newPayload, jti: Math.random().toString() },
-      {
-        expiresIn: '7d',
-        secret: config.jwtSecretKey,
-      },
-    );
+    return this.issueTokens(user);
+  }
 
-    const newRefreshTokenHash = await bcrypt.hash(
-      newRefreshToken,
-      Number(config.saltRound),
-    );
-    await this.userService.updateRefreshToken(
-      user._id.toString(),
-      newRefreshTokenHash,
-    );
-
-    return {
-      accessToken,
-      refreshToken: newRefreshToken,
-      user: this.sanitizeUser(user),
-    };
+  /**
+   * bcrypt only reads the first 72 bytes, and every JWT of a user shares that
+   * prefix (header + `sub`/`email`), so hash a SHA-256 digest of the token.
+   */
+  private digestToken(token: string): string {
+    return createHash('sha256').update(token).digest('hex');
   }
 
   async issueTokens(user: UserDocument) {
@@ -442,17 +427,17 @@ export class AuthService {
       email: user.email,
       role: user.primaryRole,
     };
-    const accessToken = this.jwtService.sign(payload);
+    const accessToken = this.jwtService.sign({ ...payload, typ: 'access' });
     const refreshToken = this.jwtService.sign(
-      { ...payload, jti: Math.random().toString() },
+      { ...payload, typ: 'refresh', jti: randomUUID() },
       {
         expiresIn: '7d',
-        secret: config.jwtSecretKey,
+        secret: config.jwtRefreshSecretKey,
       },
     );
 
     const refreshTokenHash = await bcrypt.hash(
-      refreshToken,
+      this.digestToken(refreshToken),
       Number(config.saltRound),
     );
     await this.userService.updateRefreshToken(

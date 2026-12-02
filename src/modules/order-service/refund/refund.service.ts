@@ -6,13 +6,25 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
-import { ClientSession, Connection, Model, Types } from 'mongoose';
+import {
+  ClientSession,
+  Connection,
+  FilterQuery,
+  Model,
+  Types,
+} from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
+import {
+  InventoryAdjustEvent,
+  InventoryEvents,
+  InventoryTransactionType,
+} from 'src/common/events/inventory.events';
 import { ImageAttachedEvent, MediaEvent } from 'src/common/events/media.events';
 import { IPaginatedResponse } from 'src/common/interface';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { extractMediaIdFromUrl } from 'src/utils/helpers/media-helper';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
+import { WalletService } from '../../payment-service/wallet/wallet.service';
 import {
   Order,
   OrderDocument,
@@ -40,7 +52,6 @@ import {
   checkExistingRefund,
   checkUserRefundLimits,
   generateUniqueRefundId,
-  isStockDamaged,
   isStockSellable,
   shouldRestoreStock,
   validateOrderOwnership,
@@ -63,6 +74,7 @@ export class RefundService {
     @InjectModel(Order.name) private orderModel: Model<OrderDocument>,
     private readonly eventEmitter: EventEmitter2,
     @InjectConnection() private readonly connection: Connection,
+    private readonly walletService: WalletService,
   ) {}
 
   async createRefundRequest(
@@ -165,24 +177,24 @@ export class RefundService {
     query: RefundQueryOptions,
   ): Promise<IPaginatedResponse<RefundDocument>> {
     const paginateQueries = pick(query, paginateOptions);
-    const { searchTerm, ...remainingFilters } = query;
+    const { searchTerm } = query;
 
-    const filterQuery: any = {};
+    const filterQuery: FilterQuery<RefundDocument> = {};
 
     if (searchTerm) {
+      const term = escapeRegex(searchTerm);
       filterQuery['$or'] = [
-        { refundId: { $regex: searchTerm, $options: 'i' } },
-        { orderNumber: { $regex: searchTerm, $options: 'i' } },
+        { refundId: { $regex: term, $options: 'i' } },
+        { orderNumber: { $regex: term, $options: 'i' } },
       ];
     }
 
-    if (Object.keys(remainingFilters).length) {
-      filterQuery['$and'] = Object.entries(remainingFilters).map(
-        ([key, value]) => ({
-          [key]: value,
-        }),
-      );
-    }
+    // Explicit whitelist: never spread pagination/sort keys into the filter.
+    if (query.userId) filterQuery.userId = new Types.ObjectId(query.userId);
+    if (query.orderId) filterQuery.orderId = new Types.ObjectId(query.orderId);
+    if (query.status) filterQuery.status = query.status;
+    if (query.refundType) filterQuery.refundType = query.refundType;
+    if (query.reason) filterQuery.reason = query.reason;
 
     const pagination = paginationHelpers.calculatePagination(paginateQueries);
 
@@ -269,7 +281,11 @@ export class RefundService {
         refund.timeline.approvedAt = new Date();
 
         if (dto.restoreStock && shouldRestoreStock(refund.reason as any)) {
-          this.emitStockRestoreEvent(refund);
+          // Damaged returns are recorded on the refund but not put back
+          // into sellable stock.
+          if (isStockSellable(refund.reason as any)) {
+            await this.restoreStock(refund, session);
+          }
           refund.isStockRestored = true;
           refund.stockRestoredAt = new Date();
         }
@@ -370,7 +386,7 @@ export class RefundService {
         method: refund.refundMethod,
       });
 
-      const paymentResult = await this.processPaymentGateway(refund);
+      const paymentResult = await this.processPaymentGateway(refund, session);
 
       if (paymentResult.success) {
         refund.status = RefundStatus.COMPLETED;
@@ -490,13 +506,36 @@ export class RefundService {
     return await refund.save();
   }
 
-  private emitStockRestoreEvent(refund: RefundDocument): void {
-    this.eventEmitter.emit('refund.stock.restore', {
-      refundId: refund.refundId,
-      items: refund.items,
-      isSellable: isStockSellable(refund.reason as any),
-      isDamaged: isStockDamaged(refund.reason as any),
-    });
+  /** Put refunded quantities back into sellable inventory. */
+  private async restoreStock(
+    refund: RefundDocument,
+    session: ClientSession,
+  ): Promise<void> {
+    let items: { productId: Types.ObjectId; quantity: number; variantSku?: string }[] =
+      refund.items ?? [];
+
+    if (refund.refundType === RefundType.FULL || items.length === 0) {
+      const order = await this.orderModel
+        .findById(refund.orderId)
+        .session(session);
+      items = order?.items ?? [];
+    }
+
+    for (const item of items) {
+      if (!item.productId || !(item.quantity > 0)) continue;
+      await this.eventEmitter.emitAsync(
+        InventoryEvents.ADJUST_STOCK,
+        new InventoryAdjustEvent({
+          productId: item.productId.toString(),
+          quantity: item.quantity,
+          type: InventoryTransactionType.RETURN,
+          variantSku: item.variantSku || undefined,
+          referenceId: refund.refundId,
+          reason: `Refund approved: ${refund.refundId}`,
+          session,
+        }),
+      );
+    }
   }
 
   private async emitCouponRestoreEvent(refund: RefundDocument): Promise<void> {
@@ -510,17 +549,18 @@ export class RefundService {
     }
   }
 
-  // eslint-disable-next-line @typescript-eslint/require-await
   private async processPaymentGateway(
     refund: RefundDocument,
+    session: ClientSession,
   ): Promise<{ success: boolean; error?: string; gatewayResponse?: any }> {
     try {
       if (refund.refundMethod === RefundMethod.WALLET) {
-        this.eventEmitter.emit('refund.wallet.credit', {
-          refundId: refund.refundId,
-          userId: refund.userId.toString(),
-          amount: refund.refundAmount.totalRefundAmount,
-        });
+        await this.walletService.creditRefund(
+          refund.userId.toString(),
+          refund.refundAmount.totalRefundAmount,
+          refund.refundId,
+          session,
+        );
 
         return {
           success: true,

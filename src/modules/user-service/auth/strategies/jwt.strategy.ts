@@ -18,6 +18,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   }
 
   async validate(payload: any) {
+    // Refresh tokens use a different secret, but never accept one as access.
+    if (payload?.typ === 'refresh') {
+      throw new UnauthorizedException();
+    }
     const user = await this.userService.findOne(payload.sub);
     if (!user) {
       throw new UnauthorizedException();

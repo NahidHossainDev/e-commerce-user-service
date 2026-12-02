@@ -35,7 +35,7 @@ export class PaymentController {
 
   @Post('sslcommerz/callback')
   @ApiOperation({ summary: 'SSLCommerz Callback URL (Public)' })
-  handleSSLCommerzCallback(@Body() payload: any) {
+  handleSSLCommerzCallback(@Body() payload: Record<string, any>) {
     return this.paymentService.handleSSLCommerzCallback(payload);
   }
 
@@ -50,12 +50,21 @@ export class PaymentController {
     return this.paymentService.getMyPayments(user.id, query);
   }
 
+  @Get('available-payment-methods')
+  @ApiOperation({ summary: 'Get available payment methods' })
+  getAvailablePaymentMethods() {
+    return this.paymentService.getAvailablePaymentMethods();
+  }
+
   @Post('verify/:transactionId')
   @ApiBearerAuth()
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Verify payment status manually' })
-  verifyPayment(@Param('transactionId') transactionId: string) {
-    return this.paymentService.verifyPayment(transactionId);
+  verifyPayment(
+    @CurrentUser() user: IAuthUser,
+    @Param('transactionId') transactionId: string,
+  ) {
+    return this.paymentService.verifyPayment(transactionId, user.id);
   }
 
   @Get(':transactionId')
@@ -72,40 +81,52 @@ export class PaymentController {
     );
   }
 
+  /** Used by the storefront simulator page. Scoped to the payment owner. */
   @Get(':transactionId/public')
-  @ApiOperation({ summary: 'Get payment details for gateway simulation' })
-  getPaymentPublic(@Param('transactionId') transactionId: string) {
-    return this.paymentService.getPaymentByTransactionId(transactionId);
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: 'Get own payment details for gateway simulation' })
+  getPaymentPublic(
+    @CurrentUser() user: IAuthUser,
+    @Param('transactionId') transactionId: string,
+  ) {
+    return this.paymentService.getPaymentByTransactionId(
+      transactionId,
+      user.id,
+    );
   }
 
   @Post(':transactionId/simulate-success')
-  @ApiOperation({ summary: 'Simulate successful payment callback (Development/Testing)' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Simulate successful payment of own PENDING payment (simulator)',
+  })
   simulateSuccess(
+    @CurrentUser() user: IAuthUser,
     @Param('transactionId') transactionId: string,
     @Body() body?: { gatewayTransactionId?: string },
   ) {
-    return this.paymentService.processPaymentSuccess(transactionId, {
-      gatewayTransactionId: body?.gatewayTransactionId || `SIM_TXN_${Date.now()}`,
-      status: 'SUCCESS',
-      simulated: true,
+    return this.paymentService.simulatePayment(transactionId, user.id, {
+      success: true,
+      gatewayTransactionId: body?.gatewayTransactionId,
     });
   }
 
   @Post(':transactionId/simulate-failure')
-  @ApiOperation({ summary: 'Simulate failed payment callback (Development/Testing)' })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Simulate failed payment of own PENDING payment (simulator)',
+  })
   simulateFailure(
+    @CurrentUser() user: IAuthUser,
     @Param('transactionId') transactionId: string,
     @Body() body?: { reason?: string },
   ) {
-    return this.paymentService.processPaymentFailure(
-      transactionId,
-      body?.reason || 'Payment cancelled or declined by user',
-    );
-  }
-
-  @Get('available-payment-methods')
-  @ApiOperation({ summary: 'Get available payment methods' })
-  getAvailablePaymentMethods() {
-    return this.paymentService.getAvailablePaymentMethods();
+    return this.paymentService.simulatePayment(transactionId, user.id, {
+      success: false,
+      reason: body?.reason,
+    });
   }
 }

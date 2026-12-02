@@ -35,6 +35,13 @@ import {
   ProductStatus,
 } from './schemas/product.schema';
 
+/** Statuses a public (storefront) request is allowed to see. */
+const PUBLIC_PRODUCT_STATUSES: ProductStatus[] = [
+  ProductStatus.ACTIVE,
+  ProductStatus.OUT_OF_STOCK,
+  ProductStatus.COMING_SOON,
+];
+
 @Injectable()
 export class ProductService {
   constructor(
@@ -86,8 +93,17 @@ export class ProductService {
 
       const normalizedPrice = this.normalizePrice(createProductDto.price);
 
+      // Give every variant a SKU up front so the product and its inventory
+      // record use the same variant key.
+      const variants = (createProductDto.variants || []).map((v, i) => ({
+        ...v,
+        sku: v.sku || this.defaultVariantSku(sku, v.name, i),
+        stock: v.stock ?? 0,
+      }));
+
       const product = new this.productModel({
         ...createProductDto,
+        variants,
         price: normalizedPrice,
         media: cleanMedia,
         slug,
@@ -105,13 +121,10 @@ export class ProductService {
           sku: savedProduct.sku,
           stockQuantity: createProductDto.stock || 0,
           lowStockThreshold: 5,
-          variantStock:
-            createProductDto.variants?.map((v) => ({
-              variantSku:
-                v.sku ||
-                `${savedProduct.sku}-${v.name.substring(0, 3).toUpperCase()}`,
-              stockQuantity: 0,
-            })) || [],
+          variantStock: variants.map((v) => ({
+            variantSku: v.sku,
+            stockQuantity: v.stock,
+          })),
         },
         session,
       );
@@ -249,6 +262,23 @@ export class ProductService {
       updateData.slug = generateSlug(updateProductDto.title);
     }
 
+    // Stock lives in the inventory record; it is applied below through
+    // InventoryService, which writes history and syncs it back to the product.
+    delete updateData.stock;
+    delete updateData.isInStock;
+    if (updateProductDto.variants) {
+      updateData.variants = updateProductDto.variants.map((v, i) => {
+        const existing = (oldProduct.variants || []).find(
+          (o) => o.sku && o.sku === v.sku,
+        );
+        return {
+          ...v,
+          sku: v.sku || this.defaultVariantSku(oldProduct.sku, v.name, i),
+          stock: v.stock ?? existing?.stock ?? 0,
+        };
+      });
+    }
+
     if (updateProductDto.price) {
       const existingPrice = oldProduct.price
         ? typeof (oldProduct.price as any).toObject === 'function'
@@ -290,6 +320,20 @@ export class ProductService {
 
     if (!product) {
       throw new NotFoundException('Product not found');
+    }
+
+    if (updateProductDto.stock !== undefined || updateData.variants) {
+      await this.inventoryService.setStockLevels(
+        id,
+        {
+          stock: updateProductDto.stock,
+          variants: (updateData.variants as { sku: string; stock: number }[])
+            ?.map((v) => ({ sku: v.sku, stock: v.stock })),
+        },
+        'Stock edited on product',
+      );
+      const synced = await this.productModel.findById(id);
+      if (synced) Object.assign(product, synced.toObject());
     }
 
     if (
@@ -398,6 +442,11 @@ export class ProductService {
     return product;
   }
 
+  /** `<PRODUCTSKU>-<NAM>-<n>`: position keeps same-prefix names unique. */
+  private defaultVariantSku(productSku: string, name: string, index: number) {
+    return `${productSku}-${name.substring(0, 3).toUpperCase()}-${index + 1}`;
+  }
+
   async bulkUpdateStatus(ids: string[], status: ProductStatus): Promise<any> {
     return this.productModel.updateMany(
       { _id: { $in: ids.map((id) => new Types.ObjectId(id)) } },
@@ -430,6 +479,7 @@ export class ProductService {
       .find({
         _id: { $in: objectIds },
         isDeleted: false,
+        status: { $in: PUBLIC_PRODUCT_STATUSES },
       })
       .select('-vendorId -isDeleted -deletedAt -lastStockSyncAt -__v')
       .populate(['categoryId', 'brandId', 'subCategoryIds'])
@@ -461,9 +511,13 @@ export class ProductService {
 
     if (isPublic) {
       filter.isDeleted = false;
-      filter.status = query.status
-        ? (query.status as ProductStatus)
-        : ProductStatus.ACTIVE;
+      // Customers may narrow to another storefront-visible status, never to
+      // DRAFT/INACTIVE/ARCHIVED/BLOCKED etc.
+      filter.status =
+        query.status &&
+        PUBLIC_PRODUCT_STATUSES.includes(query.status as ProductStatus)
+          ? (query.status as ProductStatus)
+          : ProductStatus.ACTIVE;
     } else {
       if (query.status) {
         filter.status = query.status as ProductStatus;

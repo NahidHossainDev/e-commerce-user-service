@@ -1,12 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import {
   OrderCreatedEvent,
   OrderEvents,
 } from 'src/common/events/order.events';
 import { OrderStatus } from 'src/common/interface';
+import { config } from 'src/config';
 import {
   Order,
   OrderDocument,
@@ -15,10 +16,12 @@ import { REFUND_NOTIFICATION_EVENTS } from 'src/modules/order-service/refund/con
 import {
   PaymentCompletedEvent,
   PaymentEvents,
+  RefundInitiatedEvent,
 } from 'src/modules/payment-service/payment/payment.events';
 import {
   AUTH_EVENTS,
   PasswordResetRequestedEvent,
+  PhoneOtpRequestedEvent,
   UserRegisteredEvent,
   UserResendVerificationEvent,
 } from '../../user-service/auth/events/auth.events';
@@ -216,9 +219,127 @@ export class NotificationListener {
     }
   }
 
+  private async notifyRefund(
+    userId: string,
+    refundId: string,
+    title: string,
+    message: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    try {
+      await this.notificationService.send({
+        recipientId: userId,
+        type: NotificationType.TRANSACTIONAL,
+        category: NotificationCategory.REFUND_PROCESSED,
+        title,
+        message,
+        data: { refundId, url: '/user/orders', ...extra },
+      });
+    } catch (error) {
+      this.logger.error(
+        `Failed to send refund notification for refund ${refundId}:`,
+        error,
+      );
+    }
+  }
+
+  @OnEvent(REFUND_NOTIFICATION_EVENTS.REFUND_REQUESTED)
+  async handleRefundRequestedEvent(event: {
+    refundId: string;
+    userId: string;
+    orderId: string;
+    amount: number;
+  }) {
+    await this.notifyRefund(
+      event.userId,
+      event.refundId,
+      'Refund Requested',
+      `We received your refund request ${event.refundId} for order ${event.orderId} (৳${event.amount}). We will review it shortly.`,
+      { orderId: event.orderId, amount: event.amount },
+    );
+  }
+
+  @OnEvent(REFUND_NOTIFICATION_EVENTS.REFUND_APPROVED)
+  async handleRefundApprovedEvent(event: {
+    refundId: string;
+    userId: string;
+    amount: number;
+  }) {
+    await this.notifyRefund(
+      event.userId,
+      event.refundId,
+      'Refund Approved',
+      `Your refund ${event.refundId} of ৳${event.amount} has been approved and will be processed soon.`,
+      { amount: event.amount },
+    );
+  }
+
+  @OnEvent(REFUND_NOTIFICATION_EVENTS.REFUND_REJECTED)
+  async handleRefundRejectedEvent(event: {
+    refundId: string;
+    userId: string;
+    reason: string;
+  }) {
+    await this.notifyRefund(
+      event.userId,
+      event.refundId,
+      'Refund Rejected',
+      `Your refund request ${event.refundId} was rejected. Reason: ${event.reason}`,
+      { reason: event.reason },
+    );
+  }
+
+  @OnEvent(REFUND_NOTIFICATION_EVENTS.REFUND_FAILED)
+  async handleRefundFailedEvent(event: {
+    refundId: string;
+    userId: string;
+    error: string;
+  }) {
+    await this.notifyRefund(
+      event.userId,
+      event.refundId,
+      'Refund Failed',
+      `We could not complete refund ${event.refundId}. Our team will contact you.`,
+    );
+  }
+
+  @OnEvent(PaymentEvents.REFUND_INITIATED)
+  async handlePaymentRefundInitiatedEvent(event: RefundInitiatedEvent) {
+    const order = Types.ObjectId.isValid(event.orderId)
+      ? await this.orderModel.findById(event.orderId).select('userId orderId')
+      : null;
+    if (!order) {
+      this.logger.warn(
+        `Payment refund initiated for unknown order ${event.orderId}`,
+      );
+      return;
+    }
+    await this.notifyRefund(
+      order.userId.toString(),
+      event.transactionId,
+      'Refund Initiated',
+      `A refund of ৳${event.amount} for order ${order.orderId} has been initiated.`,
+      { orderId: order.orderId, amount: event.amount },
+    );
+  }
+
   // ============================================================================
   // System / Account Notifications
   // ============================================================================
+
+  @OnEvent(AUTH_EVENTS.PHONE_OTP_REQUESTED)
+  handlePhoneOtpRequestedEvent(event: PhoneOtpRequestedEvent) {
+    if (config.sms.provider === 'console') {
+      this.logger.log(
+        `[SMS console] OTP for ${event.phoneNumber}: ${event.rawOtp}`,
+      );
+      return;
+    }
+    // Unreachable today: PhoneAuthService refuses OTP requests without a provider.
+    this.logger.error(
+      `No SMS provider configured; OTP for ${event.phoneNumber} was not sent`,
+    );
+  }
 
   @OnEvent(AUTH_EVENTS.USER_REGISTERED)
   async handleUserRegisteredEvent(event: UserRegisteredEvent) {
