@@ -31,7 +31,6 @@ import { ProductQueryDto } from './dto/product-query-options.dto';
 import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import {
   PRODUCT_FILTER_FIELDS,
-  PRODUCT_SEARCH_FIELDS,
   PRODUCT_SORT_OPTIONS,
 } from './product.constants';
 import {

@@ -17,16 +17,6 @@ export const PRODUCT_FILTER_FIELDS: (keyof ProductQueryDto)[] = [
   'maxPrice',
 ];
 
-export const PRODUCT_SEARCH_FIELDS = [
-  '_id',
-  'title',
-  'slug',
-  'sku',
-  'barcode',
-  'tags',
-  'keywords',
-];
-
 export const PRODUCT_SORT_OPTIONS = {
   NEWEST: { createdAt: -1 },
   OLDEST: { createdAt: 1 },

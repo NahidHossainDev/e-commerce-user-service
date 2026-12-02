@@ -450,11 +450,4 @@ export class NotificationService {
       throw error;
     }
   }
-
-  sendPhoneVerification(phoneNumber: string, token: string) {
-    this.logger.log(
-      `[SMS] To: ${phoneNumber} | Message: Your verification code is ${token}`,
-    );
-    return true;
-  }
 }

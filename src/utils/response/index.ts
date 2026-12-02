@@ -16,7 +16,6 @@ import { Response } from 'express';
 import { map, Observable } from 'rxjs';
 import { IGenericError } from 'src/common/interface';
 import {
-  ApiError,
   handleCastError,
   handleDuplicateKeyError,
   handleMongooseValidationError,
@@ -37,16 +36,8 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     let errorResponse: IGenericError;
 
-    // 1. Custom API Error
-    if (exception instanceof ApiError) {
-      errorResponse = {
-        statusCode: exception.statusCode,
-        message: exception.message,
-        errorMsg: [],
-      };
-    }
-    // 2. BadRequest with class-validator errors
-    else if (exception instanceof BadRequestException) {
+    // 1. BadRequest with class-validator errors
+    if (exception instanceof BadRequestException) {
       const response = exception.getResponse();
 
       if (
