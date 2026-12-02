@@ -196,7 +196,7 @@ export class ProductResponseDto {
   isOnOffer: boolean;
 
   @ApiProperty({ example: true })
-  isNew: boolean;
+  isNewArrival: boolean;
 
   @ApiProperty({ example: 500 })
   salesCount: number;

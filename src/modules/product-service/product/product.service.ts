@@ -2,7 +2,9 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -47,7 +49,9 @@ const PUBLIC_PRODUCT_STATUSES: ProductStatus[] = [
 ];
 
 @Injectable()
-export class ProductService {
+export class ProductService implements OnModuleInit {
+  private readonly logger = new Logger(ProductService.name);
+
   constructor(
     @InjectModel(Product.name)
     private productModel: Model<ProductDocument>,
@@ -61,6 +65,30 @@ export class ProductService {
     private readonly eventEmitter: EventEmitter2,
     @InjectConnection() private readonly connection: Connection,
   ) {}
+
+  /**
+   * One-time data migration: products used to store the "new arrival" flag as
+   * `isNew`, which clashes with Mongoose's Document#isNew. Copies it to
+   * `isNewArrival` and drops the old field; a no-op once migrated.
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      const { modifiedCount } = await this.productModel.collection.updateMany(
+        { isNew: { $exists: true } },
+        [
+          { $set: { isNewArrival: { $ifNull: ['$isNewArrival', '$isNew'] } } },
+          { $unset: 'isNew' },
+        ],
+      );
+      if (modifiedCount) {
+        this.logger.log(`Migrated isNew → isNewArrival on ${modifiedCount} products`);
+      }
+    } catch (err) {
+      this.logger.warn(
+        `isNew → isNewArrival migration failed: ${(err as Error).message}`,
+      );
+    }
+  }
 
   async create(createProductDto: CreateProductDto): Promise<ProductDocument> {
     const session = await this.connection.startSession();
@@ -732,7 +760,10 @@ export class ProductService {
     if (typeof query.isOnOffer === 'boolean') filter.isOnOffer = query.isOnOffer;
     if (typeof query.isBestSeller === 'boolean') filter.isBestSeller = query.isBestSeller;
     if (typeof query.isFeatured === 'boolean') filter.isFeatured = query.isFeatured;
-    if (typeof query.isNew === 'boolean') filter.isNew = query.isNew;
+    // `isNew` is the pre-rename query name, still accepted for old links.
+    const isNewArrival =
+      typeof query.isNewArrival === 'boolean' ? query.isNewArrival : query.isNew;
+    if (typeof isNewArrival === 'boolean') filter.isNewArrival = isNewArrival;
     if (typeof query.isPerishable === 'boolean') filter.isPerishable = query.isPerishable;
 
     return filter;

@@ -106,6 +106,18 @@ export class ProductQueryDto extends QueryOptions {
     if (value === undefined || value === null || value === '') return undefined;
     return value === 'true' || value === true || value === '1' || value === 1;
   })
+  isNewArrival?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Deprecated alias of isNewArrival',
+    deprecated: true,
+  })
+  @IsBoolean()
+  @IsOptional()
+  @Transform(({ value }) => {
+    if (value === undefined || value === null || value === '') return undefined;
+    return value === 'true' || value === true || value === '1' || value === 1;
+  })
   isNew?: boolean;
 
   @ApiPropertyOptional({ description: 'Filter perishable products' })

@@ -10,6 +10,7 @@ export const PRODUCT_FILTER_FIELDS: (keyof ProductQueryDto)[] = [
   'isFeatured',
   'isBestSeller',
   'isOnOffer',
+  'isNewArrival',
   'isNew',
   'isPerishable',
   'vendorId',
