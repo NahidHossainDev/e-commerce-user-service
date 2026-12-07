@@ -28,6 +28,8 @@ export class SocialAuthService {
   generateGoogleAuthUrl(options?: {
     callbackUrl?: string;
     redirectUri?: string;
+    /** Opaque value the frontend stores in a cookie and checks on the callback (login CSRF protection). */
+    nonce?: string;
   }): string {
     const clientId = config.social.google.clientId;
     if (!clientId) {
@@ -43,6 +45,7 @@ export class SocialAuthService {
 
     const stateObj = {
       callbackUrl: options?.callbackUrl || '/',
+      nonce: options?.nonce,
       ts: Date.now(),
     };
     const state = Buffer.from(JSON.stringify(stateObj)).toString('base64url');
@@ -66,6 +69,8 @@ export class SocialAuthService {
   generateFacebookAuthUrl(options?: {
     callbackUrl?: string;
     redirectUri?: string;
+    /** Opaque value the frontend stores in a cookie and checks on the callback (login CSRF protection). */
+    nonce?: string;
   }): string {
     const appId = config.social.facebook.appId;
     if (!appId) {
@@ -81,6 +86,7 @@ export class SocialAuthService {
 
     const stateObj = {
       callbackUrl: options?.callbackUrl || '/',
+      nonce: options?.nonce,
       ts: Date.now(),
     };
     const state = Buffer.from(JSON.stringify(stateObj)).toString('base64url');

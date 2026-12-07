@@ -295,10 +295,12 @@ export class AuthController {
   getGoogleAuthUrl(
     @Query('callbackUrl') callbackUrl?: string,
     @Query('redirectUri') redirectUri?: string,
+    @Query('nonce') nonce?: string,
   ) {
     const url = this.socialAuthService.generateGoogleAuthUrl({
       callbackUrl,
       redirectUri,
+      nonce,
     });
     return { url };
   }
@@ -308,10 +310,12 @@ export class AuthController {
   getFacebookAuthUrl(
     @Query('callbackUrl') callbackUrl?: string,
     @Query('redirectUri') redirectUri?: string,
+    @Query('nonce') nonce?: string,
   ) {
     const url = this.socialAuthService.generateFacebookAuthUrl({
       callbackUrl,
       redirectUri,
+      nonce,
     });
     return { url };
   }
