@@ -8,6 +8,7 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as cookieParser from 'cookie-parser';
 import { writeFileSync } from 'fs';
+import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { config } from './config';
 import {
@@ -45,6 +46,13 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const logger = new Logger('Startup');
   app.use(cookieParser());
+  // Security headers. CSP is off: this is a JSON API and Swagger UI needs inline scripts.
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
 
   app.enableCors({
     origin:
