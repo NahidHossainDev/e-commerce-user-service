@@ -115,7 +115,7 @@ export class CartService {
     const existingItem = cart.items.find(
       (item) =>
         item.productId.toString() === payload.productId &&
-        (!payload.variantSku || item.variantSku === payload.variantSku),
+        CartService.sameVariant(item.variantSku, payload.variantSku),
     );
 
     if (existingItem) {
@@ -179,7 +179,7 @@ export class CartService {
     const item = cart.items.find(
       (item) =>
         item.productId.toString() === targetProductId &&
-        (!targetVariantSku || item.variantSku === targetVariantSku),
+        CartService.sameVariant(item.variantSku, targetVariantSku),
     );
 
     if (!item) {
@@ -215,7 +215,7 @@ export class CartService {
       (item) =>
         !(
           item.productId.toString() === targetProductId &&
-          (!targetVariantSku || item.variantSku === targetVariantSku)
+          CartService.sameVariant(item.variantSku, targetVariantSku)
         ),
     );
     this.calculateTotals(cart);
@@ -263,6 +263,11 @@ export class CartService {
     await cart.save();
 
     return this.formatCartResponse(cart);
+  }
+
+  /** Exact variant match: a missing sku only matches a line that has no variant. */
+  private static sameVariant(a?: string | null, b?: string | null) {
+    return (a || '') === (b || '');
   }
 
   private static itemKey(productId: string, variantSku?: string | null) {
