@@ -51,6 +51,10 @@ import {
 } from './dto/order.dto';
 import { OrderQueryOptions } from './dto/order.query-options.dto';
 import {
+  assertOrderAmountsAllowed,
+  assertPaymentMethodAllowed,
+} from './order-policy.config';
+import {
   orderFilterableFields,
   orderSearchableFields,
 } from './order.constants';
@@ -137,10 +141,22 @@ export class OrderService {
       });
     }
 
+    const paymentMethod =
+      payload.paymentIntent?.method ||
+      (payload.paymentIntent as any)?.paymentMethod ||
+      PaymentMethod.COD;
+    assertPaymentMethodAllowed(paymentMethod);
+
     const billingInfo = await this.calculateBilling(
       cart,
       coupon,
       addressResult.address?.city,
+    );
+    assertOrderAmountsAllowed(
+      Math.max(0, (cart.totalAmount || 0) - (cart.totalDiscount || 0)),
+      billingInfo.couponDiscount,
+      billingInfo.payableAmount,
+      paymentMethod,
     );
 
     const session = await this.connection.startSession();
@@ -650,6 +666,8 @@ export class OrderService {
     if (!order) {
       throw new NotFoundException('Order not found');
     }
+
+    assertPaymentMethodAllowed(dto.paymentMethod);
 
     // Only an order that has not been confirmed yet may change payment method.
     // Without this, a CONFIRMED/SHIPPED/DELIVERED order could be reset to PENDING.
