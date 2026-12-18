@@ -651,8 +651,12 @@ export class OrderService {
       throw new NotFoundException('Order not found');
     }
 
-    if (order.status === OrderStatus.CANCELLED) {
-      throw new BadRequestException('Cannot retry payment for a cancelled order');
+    // Only an order that has not been confirmed yet may change payment method.
+    // Without this, a CONFIRMED/SHIPPED/DELIVERED order could be reset to PENDING.
+    if (order.status !== OrderStatus.PENDING) {
+      throw new BadRequestException(
+        `Cannot change payment for an order that is ${order.status}`,
+      );
     }
 
     if (order.billingInfo.paymentStatus === PaymentStatus.PAID) {
