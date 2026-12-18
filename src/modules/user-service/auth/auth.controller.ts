@@ -117,9 +117,7 @@ export class AuthController {
   async logout(
     @Request() req: { user: UserDocument },
   ): Promise<LogoutResponseDto> {
-    return (await this.authService.logout(
-      req.user._id.toString(),
-    )) as unknown as LogoutResponseDto;
+    return await this.authService.logout(req.user._id.toString());
   }
 
   // ---------------------------------------------------------------------------
@@ -297,10 +295,12 @@ export class AuthController {
   getGoogleAuthUrl(
     @Query('callbackUrl') callbackUrl?: string,
     @Query('redirectUri') redirectUri?: string,
+    @Query('nonce') nonce?: string,
   ) {
     const url = this.socialAuthService.generateGoogleAuthUrl({
       callbackUrl,
       redirectUri,
+      nonce,
     });
     return { url };
   }
@@ -310,10 +310,12 @@ export class AuthController {
   getFacebookAuthUrl(
     @Query('callbackUrl') callbackUrl?: string,
     @Query('redirectUri') redirectUri?: string,
+    @Query('nonce') nonce?: string,
   ) {
     const url = this.socialAuthService.generateFacebookAuthUrl({
       callbackUrl,
       redirectUri,
+      nonce,
     });
     return { url };
   }
@@ -354,18 +356,5 @@ export class AuthController {
     const result = await this.socialAuthService.facebookLogin(facebookLoginDto);
     // this.setRefreshTokenCookie(_res, result.refreshToken);
     return result;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Private helpers
-  // ---------------------------------------------------------------------------
-
-  private setRefreshTokenCookie(res: Response, refreshToken: string) {
-    res.cookie('refreshToken', refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-    });
   }
 }

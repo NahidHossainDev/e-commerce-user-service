@@ -4,7 +4,13 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
+import {
+  ImageAttachedEvent,
+  MediaEvent,
+} from 'src/common/events/media.events';
+import { collectMediaIds } from 'src/utils/helpers/media-helper';
 import { Model, Types } from 'mongoose';
 import { Order, OrderDocument } from '../order/schemas/order.schema';
 import {
@@ -20,12 +26,14 @@ import {
   IssuePriority,
   IssueStatus,
 } from './schemas/issue.schema';
+import { escapeRegex } from 'src/utils/helpers';
 
 @Injectable()
 export class IssueService {
   constructor(
     @InjectModel(Issue.name) private readonly issueModel: Model<IssueDocument>,
     @InjectModel(Order.name) private readonly orderModel: Model<OrderDocument>,
+    private readonly eventEmitter: EventEmitter2,
   ) {}
 
   private generateIssueNumber(): string {
@@ -80,7 +88,17 @@ export class IssueService {
       ],
     });
 
-    return (await issue.save()) as Issue;
+    const saved = await issue.save();
+
+    // Keep uploaded attachments out of the temp-file cleanup.
+    for (const mediaId of collectMediaIds(saved.attachments)) {
+      this.eventEmitter.emit(
+        MediaEvent.IMAGE_ATTACHED,
+        new ImageAttachedEvent(mediaId, String(saved._id), 'issue'),
+      );
+    }
+
+    return saved as Issue;
   }
 
   async findAllByUser(
@@ -142,7 +160,7 @@ export class IssueService {
     }
 
     if (query.search && query.search.trim()) {
-      const searchRegex = new RegExp(query.search.trim(), 'i');
+      const searchRegex = new RegExp(escapeRegex(query.search.trim()), 'i');
       filter.$or = [
         { issueNumber: searchRegex },
         { subject: searchRegex },

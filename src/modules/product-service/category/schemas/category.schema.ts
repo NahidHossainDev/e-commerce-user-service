@@ -50,4 +50,3 @@ export const CategorySchema = SchemaFactory.createForClass(Category);
 
 // Indexes
 CategorySchema.index({ parentCategoryId: 1 });
-CategorySchema.index({ slug: 1 });

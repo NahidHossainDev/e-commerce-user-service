@@ -211,7 +211,7 @@ export class PaymentGatewayResponse {
 @Schema({ timestamps: true, collection: 'refunds' })
 export class Refund {
   @ApiProperty({ example: '#REF-12345' })
-  @Prop({ required: true, unique: true, index: true })
+  @Prop({ required: true, unique: true })
   refundId: string; // Human readable ID like #REF-12345
 
   @ApiProperty({ example: '64b1f2c3d4e5f6a7b8c9d0e1' })
@@ -323,7 +323,6 @@ export const RefundSchema = SchemaFactory.createForClass(Refund);
 
 // Indexes for efficient queries
 RefundSchema.index({ createdAt: -1 });
-RefundSchema.index({ refundId: 1 }, { unique: true });
 RefundSchema.index({ orderId: 1, status: 1 });
 RefundSchema.index({ userId: 1, status: 1 });
 RefundSchema.index({ status: 1, createdAt: -1 });

@@ -9,7 +9,10 @@ describe('UserController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [UserController],
       providers: [UserService],
-    }).compile();
+    })
+      // Stub every dependency (models, other services): these are smoke tests.
+      .useMocker(() => ({}))
+      .compile();
 
     controller = module.get<UserController>(UserController);
   });

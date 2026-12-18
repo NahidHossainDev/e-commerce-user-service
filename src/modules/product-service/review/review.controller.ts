@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   Patch,
   Post,
@@ -12,6 +13,8 @@ import {
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Roles } from 'src/common/decorators';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
+import { OptionalJwtAuthGuard } from 'src/common/guards/optional-jwt-auth.guard';
+import { isAdminUser } from 'src/common/guards/user-roles.util';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { IAuthUser, UserRole } from 'src/common/interface';
 import { ApiWrappedResponse } from 'src/utils/response/swagger.helper';
@@ -24,7 +27,7 @@ import {
 } from './dto/review-response.dto';
 import { UpdateReviewDto } from './dto/update-review.dto';
 import { ReviewService } from './review.service';
-import { VoteType } from './schemas/review.schema';
+import { ReviewStatus, VoteType } from './schemas/review.schema';
 
 @ApiTags('Review')
 @Controller('review')
@@ -51,7 +54,11 @@ export class ReviewController {
   }
 
   @Get()
-  @ApiOperation({ summary: 'Retrieve all reviews with pagination and filters' })
+  @UseGuards(OptionalJwtAuthGuard)
+  @ApiOperation({
+    summary:
+      'Retrieve reviews with pagination and filters (non-admins only see APPROVED)',
+  })
   @ApiWrappedResponse({
     status: 200,
     description: 'Paginated list of reviews.',
@@ -59,7 +66,11 @@ export class ReviewController {
   })
   async findAll(
     @Query() query: ReviewQueryOptionsDto,
+    @CurrentUser() user?: IAuthUser,
   ): Promise<PaginatedReviewsResponseDto> {
+    if (!isAdminUser(user as any)) {
+      query.status = ReviewStatus.APPROVED;
+    }
     return (await this.reviewService.findAll(
       query,
     )) as unknown as PaginatedReviewsResponseDto;
@@ -81,16 +92,22 @@ export class ReviewController {
   }
 
   @Get(':id')
+  @UseGuards(OptionalJwtAuthGuard)
   @ApiOperation({ summary: 'Get a single review by ID' })
   @ApiWrappedResponse({
     status: 200,
     description: 'Review found.',
     type: ReviewResponseDto,
   })
-  async findOne(@Param('id') id: string): Promise<ReviewResponseDto> {
-    return (await this.reviewService.findOne(
-      id,
-    )) as unknown as ReviewResponseDto;
+  async findOne(
+    @Param('id') id: string,
+    @CurrentUser() user?: IAuthUser,
+  ): Promise<ReviewResponseDto> {
+    const review = await this.reviewService.findOne(id);
+    if (review.status !== ReviewStatus.APPROVED && !isAdminUser(user as any)) {
+      throw new NotFoundException(`Review with ID ${id} not found`);
+    }
+    return review as unknown as ReviewResponseDto;
   }
 
   @Patch(':id')

@@ -54,13 +54,13 @@ export class NotificationListener {
         type: NotificationType.TRANSACTIONAL,
         category: NotificationCategory.ORDER_PLACED,
         title: 'Order Placed Successfully',
-        message: `Your order #${event.orderId} of amount $${event.payableAmount} has been placed successfully.`,
+        message: `Your order #${event.orderId} of amount ৳${event.payableAmount} has been placed successfully.`,
         data: {
           orderId: event.orderId,
           payableAmount: event.payableAmount,
           totalAmount: event.totalAmount,
           itemCount: event.items?.length,
-          url: `/orders/${event.orderId}`,
+          url: `/user/orders/${event.orderId}`,
         },
       });
     } catch (error) {
@@ -141,7 +141,7 @@ export class NotificationListener {
           orderId: event.orderId,
           status: event.status,
           reason: event.reason,
-          url: `/orders/${event.orderId}`,
+          url: `/user/orders/${event.orderId}`,
         },
       });
     } catch (error) {
@@ -167,14 +167,14 @@ export class NotificationListener {
         type: NotificationType.TRANSACTIONAL,
         category: NotificationCategory.PAYMENT_SUCCESS,
         title: 'Payment Successful',
-        message: `Payment of $${event.amount} for order #${event.orderId} was completed successfully.`,
+        message: `Payment of ৳${event.amount} for order #${event.orderId} was completed successfully.`,
         data: {
           orderId: event.orderId,
           paymentId: event.paymentId,
           transactionId: event.transactionId,
           amount: event.amount,
           method: event.method,
-          url: `/orders/${event.orderId}`,
+          url: '/user/orders',
         },
       });
     } catch (error) {
@@ -204,11 +204,11 @@ export class NotificationListener {
         type: NotificationType.TRANSACTIONAL,
         category: NotificationCategory.REFUND_PROCESSED,
         title: 'Refund Processed',
-        message: `Your refund of $${event.amount} (Ref: ${event.refundId}) has been successfully processed.`,
+        message: `Your refund of ৳${event.amount} (Ref: ${event.refundId}) has been successfully processed.`,
         data: {
           refundId: event.refundId,
           amount: event.amount,
-          url: `/refunds/${event.refundId}`,
+          url: '/user/orders',
         },
       });
     } catch (error) {
@@ -233,7 +233,14 @@ export class NotificationListener {
         category: NotificationCategory.REFUND_PROCESSED,
         title,
         message,
-        data: { refundId, url: '/user/orders', ...extra },
+        data: {
+          refundId,
+          url:
+            typeof extra.orderId === 'string'
+              ? `/user/orders/${extra.orderId}`
+              : '/user/orders',
+          ...extra,
+        },
       });
     } catch (error) {
       this.logger.error(

@@ -10,21 +10,12 @@ export const PRODUCT_FILTER_FIELDS: (keyof ProductQueryDto)[] = [
   'isFeatured',
   'isBestSeller',
   'isOnOffer',
+  'isNewArrival',
   'isNew',
   'isPerishable',
   'vendorId',
   'minPrice',
   'maxPrice',
-];
-
-export const PRODUCT_SEARCH_FIELDS = [
-  '_id',
-  'title',
-  'slug',
-  'sku',
-  'barcode',
-  'tags',
-  'keywords',
 ];
 
 export const PRODUCT_SORT_OPTIONS = {

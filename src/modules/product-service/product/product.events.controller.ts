@@ -2,6 +2,10 @@ import { Controller } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { DEFAULT_CURRENCY } from '../../../common/constants';
 import {
+  OrderDeliveredEvent,
+  OrderEvents,
+} from '../../../common/events/order.events';
+import {
   ProductAvailabilityResult,
   ProductCheckAvailabilityEvent,
   ProductEvents,
@@ -13,6 +17,11 @@ import { Product, ProductStatus } from './schemas/product.schema';
 @Controller()
 export class ProductEventsController {
   constructor(private readonly productService: ProductService) {}
+
+  @OnEvent(OrderEvents.ORDER_DELIVERED)
+  async handleOrderDelivered(payload: OrderDeliveredEvent): Promise<void> {
+    await this.productService.incrementSales(payload.items);
+  }
 
   @OnEvent(ProductEvents.CHECK_AVAILABILITY)
   async handleCheckAvailability(

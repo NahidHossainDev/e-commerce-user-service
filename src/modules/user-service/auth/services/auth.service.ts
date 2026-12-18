@@ -40,6 +40,7 @@ import {
   VerificationTokenDocument,
   VerificationTokenType,
 } from '../schemas/verification-token.schema';
+import { isLockedOut } from 'src/common/guards/account-status.util';
 
 @Injectable()
 export class AuthService {
@@ -380,7 +381,8 @@ export class AuthService {
   }
 
   async logout(userId: string) {
-    return this.userService.updateRefreshToken(userId, null);
+    const user = await this.userService.updateRefreshToken(userId, null);
+    return { acknowledged: true, modifiedCount: user ? 1 : 0 };
   }
 
   async refreshTokens(refreshToken: string) {
@@ -397,7 +399,7 @@ export class AuthService {
     }
 
     const user = await this.userService.findOne(payload.sub, true);
-    if (!user || !user.security.refreshTokenHash) {
+    if (!user || !user.security.refreshTokenHash || isLockedOut(user)) {
       throw new UnauthorizedException('Access Denied');
     }
 
@@ -501,8 +503,7 @@ export class AuthService {
 
   async getMe(userId: string) {
     const user = await this.userService.findOne(userId);
-    return user;
-    // return this.sanitizeUser(user);
+    return this.sanitizeUser(user);
   }
 
   private async createVerificationToken(

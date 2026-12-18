@@ -30,7 +30,16 @@ export class AddressService {
       throw new BadRequestException('Maximum 5 addresses allowed per user');
     }
 
-    return this.addressModel.create(createAddressDto);
+    // The first address is always the default; a new default replaces the old.
+    const isDefault = count === 0 || Boolean(createAddressDto.isDefault);
+    if (isDefault && count > 0) {
+      await this.addressModel.updateMany(
+        { userId: createAddressDto.userId, isDefault: true },
+        { isDefault: false },
+      );
+    }
+
+    return this.addressModel.create({ ...createAddressDto, isDefault });
   }
 
   async findAllByUser(userId: string) {
@@ -79,6 +88,13 @@ export class AddressService {
       { new: true },
     );
     if (!updated) throw new NotFoundException('Address not found');
+
+    if (changes.isDefault === true) {
+      await this.addressModel.updateMany(
+        { userId: updated.userId, isDefault: true, _id: { $ne: updated._id } },
+        { isDefault: false },
+      );
+    }
     return updated;
   }
 
@@ -87,6 +103,15 @@ export class AddressService {
       this.ownedFilter(id, ownerId),
     );
     if (!deleted) throw new NotFoundException('Address not found');
+
+    // Keep one default while the user still has addresses.
+    if (deleted.isDefault) {
+      await this.addressModel.findOneAndUpdate(
+        { userId: deleted.userId },
+        { isDefault: true },
+        { sort: { updatedAt: -1 } },
+      );
+    }
     return { message: 'Address deleted successfully' };
   }
 

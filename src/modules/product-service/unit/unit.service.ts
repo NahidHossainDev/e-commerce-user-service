@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model } from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { CreateUnitDto } from './dto/create-unit.dto';
 import { UnitQueryOptions } from './dto/unit-query-options.dto';
@@ -31,7 +31,7 @@ export class UnitService {
       andConditions.push({
         $or: ['name', 'symbol'].map((field) => ({
           [field]: {
-            $regex: searchTerm,
+            $regex: escapeRegex(searchTerm),
             $options: 'i',
           },
         })),

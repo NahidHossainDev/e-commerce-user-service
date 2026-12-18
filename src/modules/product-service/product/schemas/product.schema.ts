@@ -118,7 +118,7 @@ export class ProductMedia {
 })
 export class Product {
   // ========== CORE INFO ==========
-  @Prop({ required: true, text: true, index: true })
+  @Prop({ required: true, index: true })
   title: string;
 
   @Prop({ required: true, unique: true, lowercase: true, index: true })
@@ -206,8 +206,9 @@ export class Product {
   @Prop({ default: false, index: true })
   isOnOffer: boolean;
 
-  @Prop({ default: false })
-  isNew: boolean;
+  // Not `isNew`: that name is Mongoose's own Document#isNew flag.
+  @Prop({ default: false, index: true })
+  isNewArrival: boolean;
 
   @Prop({ default: 0, index: true })
   salesCount: number;

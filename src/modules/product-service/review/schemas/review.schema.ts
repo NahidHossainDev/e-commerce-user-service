@@ -31,6 +31,9 @@ export class Review {
   @Prop({ type: Types.ObjectId, ref: 'User', required: true })
   user: Types.ObjectId;
 
+  @Prop({ trim: true, maxlength: 100 })
+  title?: string;
+
   @Prop({ required: true, maxlength: 1000 })
   comment: string;
 
@@ -38,7 +41,7 @@ export class Review {
   rating: number;
 
   @Prop({ default: ReviewStatus.PENDING, enum: ReviewStatus })
-  status: string;
+  status: ReviewStatus;
 
   @Prop({ default: false })
   isVerifiedPurchase: boolean;

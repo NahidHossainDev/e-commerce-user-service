@@ -319,7 +319,7 @@ export class CreateProductDto {
   @ApiProperty({ default: false })
   @IsBoolean()
   @IsOptional()
-  isNew?: boolean;
+  isNewArrival?: boolean;
 
   @ApiProperty({ type: Object, required: false })
   @IsOptional()

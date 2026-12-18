@@ -9,7 +9,10 @@ describe('AddressController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AddressController],
       providers: [AddressService],
-    }).compile();
+    })
+      // Stub every dependency (models, other services): these are smoke tests.
+      .useMocker(() => ({}))
+      .compile();
 
     controller = module.get<AddressController>(AddressController);
   });

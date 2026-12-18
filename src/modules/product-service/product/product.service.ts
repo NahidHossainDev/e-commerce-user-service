@@ -2,7 +2,9 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -13,12 +15,17 @@ import {
   ImageDetachedEvent,
   MediaEvent,
 } from '../../../common/events/media.events';
-import { paginationHelpers, pick } from '../../../utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from '../../../utils/helpers';
 import { extractMediaIdFromUrl } from '../../../utils/helpers/media-helper';
 import { getPaginatedData } from '../../../utils/mongodb/getPaginatedData';
 import { generateSKU, generateSlug } from '../../../utils/product-helper';
 import { BrandService } from '../brand/brand.service';
+import { Brand, BrandDocument } from '../brand/schemas/brand.schema';
 import { CategoryService } from '../category/category.service';
+import {
+  Category,
+  CategoryDocument,
+} from '../category/schemas/category.schema';
 import { InventoryService } from '../inventory/inventory.service';
 import { InventoryTransactionType } from '../inventory/schemas/inventory-history.schema';
 
@@ -26,7 +33,6 @@ import { ProductQueryDto } from './dto/product-query-options.dto';
 import { CreateProductDto, UpdateProductDto } from './dto/product.dto';
 import {
   PRODUCT_FILTER_FIELDS,
-  PRODUCT_SEARCH_FIELDS,
   PRODUCT_SORT_OPTIONS,
 } from './product.constants';
 import {
@@ -43,16 +49,60 @@ const PUBLIC_PRODUCT_STATUSES: ProductStatus[] = [
 ];
 
 @Injectable()
-export class ProductService {
+export class ProductService implements OnModuleInit {
+  private readonly logger = new Logger(ProductService.name);
+
   constructor(
     @InjectModel(Product.name)
     private productModel: Model<ProductDocument>,
+    @InjectModel(Category.name)
+    private readonly categoryModel: Model<CategoryDocument>,
+    @InjectModel(Brand.name)
+    private readonly brandModel: Model<BrandDocument>,
     private readonly inventoryService: InventoryService,
     private readonly categoryService: CategoryService,
     private readonly brandService: BrandService,
     private readonly eventEmitter: EventEmitter2,
     @InjectConnection() private readonly connection: Connection,
   ) {}
+
+  /**
+   * One-time data migration: products used to store the "new arrival" flag as
+   * `isNew`, which clashes with Mongoose's Document#isNew. Copies it to
+   * `isNewArrival` and drops the old field; a no-op once migrated.
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      const { modifiedCount } = await this.productModel.collection.updateMany(
+        { isNew: { $exists: true } },
+        [
+          { $set: { isNewArrival: { $ifNull: ['$isNewArrival', '$isNew'] } } },
+          { $unset: 'isNew' },
+        ],
+      );
+      if (modifiedCount) {
+        this.logger.log(`Migrated isNew → isNewArrival on ${modifiedCount} products`);
+      }
+    } catch (err) {
+      this.logger.warn(
+        `isNew → isNewArrival migration failed: ${(err as Error).message}`,
+      );
+    }
+
+    // Older databases hold a title-only text index (from a since-removed
+    // `text: true` on title). MongoDB allows one text index per collection, so
+    // drop it and build the declared title/keywords/tags one.
+    try {
+      const indexes = await this.productModel.collection.indexes();
+      if (indexes.some((i) => i.name === 'title_text')) {
+        await this.productModel.collection.dropIndex('title_text');
+        await this.productModel.createIndexes();
+        this.logger.log('Replaced the title_text index with the products text index');
+      }
+    } catch (err) {
+      this.logger.warn(`Text index migration failed: ${(err as Error).message}`);
+    }
+  }
 
   async create(createProductDto: CreateProductDto): Promise<ProductDocument> {
     const session = await this.connection.startSession();
@@ -131,6 +181,7 @@ export class ProductService {
       await session.commitTransaction();
 
       this.emitMediaEvents(savedProduct, 'attach');
+      await this.refreshCatalogCounts([savedProduct]);
 
       return savedProduct;
     } catch (error) {
@@ -228,6 +279,11 @@ export class ProductService {
     if (!product) {
       throw new NotFoundException('Product not found');
     }
+    // Fire-and-forget: a failed counter update must not fail the read.
+    void this.productModel
+      .updateOne({ _id: product._id }, { $inc: { viewCount: 1 } })
+      .exec()
+      .catch(() => undefined);
     return product;
   }
 
@@ -259,7 +315,18 @@ export class ProductService {
     }
 
     if (updateProductDto.title) {
-      updateData.slug = generateSlug(updateProductDto.title);
+      const slug = generateSlug(updateProductDto.title);
+      if (slug !== oldProduct.slug) {
+        // Same rule as create: titles (and so slugs) are unique.
+        const taken = await this.productModel.exists({
+          slug,
+          _id: { $ne: oldProduct._id },
+        });
+        if (taken) {
+          throw new ConflictException('Product with this title already exists');
+        }
+      }
+      updateData.slug = slug;
     }
 
     // Stock lives in the inventory record; it is applied below through
@@ -377,10 +444,13 @@ export class ProductService {
       });
     }
 
+    await this.refreshCatalogCounts([oldProduct, product]);
+
     return product;
   }
 
   async remove(id: string): Promise<void> {
+    const before = await this.productModel.findById(id).lean();
     const result = await this.productModel.updateOne(
       { _id: new Types.ObjectId(id) },
       {
@@ -395,6 +465,7 @@ export class ProductService {
     if (result.matchedCount === 0) {
       throw new NotFoundException('Product not found');
     }
+    if (before) await this.refreshCatalogCounts([before]);
   }
 
   async hardDelete(id: string): Promise<void> {
@@ -408,6 +479,7 @@ export class ProductService {
     }
 
     this.emitMediaEvents(product, 'detach');
+    await this.refreshCatalogCounts([product]);
   }
 
   async updateStatus(
@@ -420,6 +492,7 @@ export class ProductService {
       { new: true },
     );
     if (!product) throw new NotFoundException('Product not found');
+    await this.refreshCatalogCounts([product]);
     return product;
   }
 
@@ -439,6 +512,7 @@ export class ProductService {
     if (!product) {
       throw new NotFoundException('Product not found or not deleted');
     }
+    await this.refreshCatalogCounts([product]);
     return product;
   }
 
@@ -448,10 +522,80 @@ export class ProductService {
   }
 
   async bulkUpdateStatus(ids: string[], status: ProductStatus): Promise<any> {
-    return this.productModel.updateMany(
-      { _id: { $in: ids.map((id) => new Types.ObjectId(id)) } },
-      { $set: { status } },
-    );
+    const filter = { _id: { $in: ids.map((id) => new Types.ObjectId(id)) } };
+    const result = await this.productModel.updateMany(filter, {
+      $set: { status },
+    });
+    await this.refreshCatalogCounts(await this.productModel.find(filter).lean());
+    return result;
+  }
+
+  /** Called when an order is delivered for the first time. */
+  async incrementSales(
+    items: { productId: string; quantity: number }[],
+  ): Promise<void> {
+    const ops = items
+      .filter((i) => Types.ObjectId.isValid(i.productId) && i.quantity > 0)
+      .map((i) => ({
+        updateOne: {
+          filter: { _id: new Types.ObjectId(i.productId) },
+          update: { $inc: { salesCount: i.quantity } },
+        },
+      }));
+    if (ops.length) await this.productModel.bulkWrite(ops);
+  }
+
+  /**
+   * Recounts `productCount` (ACTIVE, not deleted) for the categories and
+   * brands the given products belong to. Pass the product before and after a
+   * change so a moved product updates both sides.
+   */
+  private async refreshCatalogCounts(
+    products: Array<{
+      categoryId?: unknown;
+      subCategoryIds?: unknown[];
+      brandId?: unknown;
+    } | null>,
+  ): Promise<void> {
+    const idOf = (ref: any): string | null => {
+      const raw = ref?._id ?? ref;
+      return raw && Types.ObjectId.isValid(String(raw)) ? String(raw) : null;
+    };
+    const categoryIds = new Set<string>();
+    const brandIds = new Set<string>();
+    for (const p of products) {
+      if (!p) continue;
+      const cat = idOf(p.categoryId);
+      if (cat) categoryIds.add(cat);
+      for (const sub of p.subCategoryIds ?? []) {
+        const id = idOf(sub);
+        if (id) categoryIds.add(id);
+      }
+      const brand = idOf(p.brandId);
+      if (brand) brandIds.add(brand);
+    }
+
+    // Product refs may be stored as strings or ObjectIds: match both.
+    const both = (id: string) => [id, new Types.ObjectId(id)];
+    const live = { isDeleted: { $ne: true }, status: ProductStatus.ACTIVE };
+
+    for (const id of categoryIds) {
+      const productCount = await this.productModel.countDocuments({
+        ...live,
+        $or: [
+          { categoryId: { $in: both(id) } },
+          { subCategoryIds: { $in: both(id) } },
+        ],
+      });
+      await this.categoryModel.updateOne({ _id: id }, { productCount });
+    }
+    for (const id of brandIds) {
+      const productCount = await this.productModel.countDocuments({
+        ...live,
+        brandId: { $in: both(id) },
+      });
+      await this.brandModel.updateOne({ _id: id }, { productCount });
+    }
   }
 
   async updateStock(productId: string, quantityChange: number): Promise<void> {
@@ -591,7 +735,7 @@ export class ProductService {
     // 3. Search Filter (searchTerm)
     if (query.searchTerm && query.searchTerm.trim()) {
       const term = query.searchTerm.trim();
-      const regex = new RegExp(term, 'i');
+      const regex = new RegExp(escapeRegex(term), 'i');
       const searchConditions: any[] = [
         { title: { $regex: regex } },
         { description: { $regex: regex } },
@@ -630,7 +774,10 @@ export class ProductService {
     if (typeof query.isOnOffer === 'boolean') filter.isOnOffer = query.isOnOffer;
     if (typeof query.isBestSeller === 'boolean') filter.isBestSeller = query.isBestSeller;
     if (typeof query.isFeatured === 'boolean') filter.isFeatured = query.isFeatured;
-    if (typeof query.isNew === 'boolean') filter.isNew = query.isNew;
+    // `isNew` is the pre-rename query name, still accepted for old links.
+    const isNewArrival =
+      typeof query.isNewArrival === 'boolean' ? query.isNewArrival : query.isNew;
+    if (typeof isNewArrival === 'boolean') filter.isNewArrival = isNewArrival;
     if (typeof query.isPerishable === 'boolean') filter.isPerishable = query.isPerishable;
 
     return filter;

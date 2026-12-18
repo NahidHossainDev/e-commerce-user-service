@@ -6,7 +6,7 @@ import {
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
-import { paginationHelpers, pick } from 'src/utils/helpers';
+import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { CreateReviewDto } from './dto/create-review.dto';
 import { ReviewQueryOptionsDto } from './dto/review-query-options.dto';
@@ -15,6 +15,16 @@ import {
   reviewFilterableFields,
   reviewSearchableFields,
 } from './review.constants';
+import { OrderStatus } from 'src/common/interface';
+import {
+  Order,
+  OrderDocument,
+} from 'src/modules/order-service/order/schemas/order.schema';
+import { Brand, BrandDocument } from '../brand/schemas/brand.schema';
+import {
+  Product,
+  ProductDocument,
+} from '../product/schemas/product.schema';
 import {
   RatingSummary,
   RatingSummaryDocument,
@@ -33,6 +43,12 @@ export class ReviewService {
     private readonly reviewModel: Model<ReviewDocument>,
     @InjectModel(RatingSummary.name)
     private readonly ratingSummaryModel: Model<RatingSummaryDocument>,
+    @InjectModel(Product.name)
+    private readonly productModel: Model<ProductDocument>,
+    @InjectModel(Brand.name)
+    private readonly brandModel: Model<BrandDocument>,
+    @InjectModel(Order.name)
+    private readonly orderModel: Model<OrderDocument>,
   ) {}
 
   async create(
@@ -48,12 +64,24 @@ export class ReviewService {
       throw new ConflictException('You have already reviewed this product');
     }
 
-    // TODO: Verify purchase if needed (isVerifiedPurchase logic)
+    const productObjectId = new Types.ObjectId(createReviewDto.productId);
+    const isVerifiedPurchase = Boolean(
+      await this.orderModel.exists({
+        userId: new Types.ObjectId(userId),
+        status: OrderStatus.DELIVERED,
+        'items.productId': productObjectId,
+      }),
+    );
 
+    // Reviews wait for moderation; only APPROVED ones are public and rated.
     const review = await this.reviewModel.create({
-      ...createReviewDto,
+      productId: createReviewDto.productId,
+      title: createReviewDto.title,
+      comment: createReviewDto.comment,
+      rating: createReviewDto.rating,
       user: userId,
-      status: ReviewStatus.APPROVED, // Auto-approve for now, or use PENDING
+      status: ReviewStatus.PENDING,
+      isVerifiedPurchase,
     });
 
     await this.updateRatingSummary(
@@ -72,7 +100,7 @@ export class ReviewService {
 
     if (filterQuery.searchTerm) {
       filterQuery.$or = reviewSearchableFields.map((field) => ({
-        [field]: { $regex: filterQuery.searchTerm, $options: 'i' },
+        [field]: { $regex: escapeRegex(filterQuery.searchTerm), $options: 'i' },
       }));
       delete filterQuery.searchTerm;
     }
@@ -218,6 +246,7 @@ export class ReviewService {
         },
         { upsert: true },
       );
+      await this.syncProductRating(productId, 0, 0);
       return;
     }
 
@@ -243,6 +272,56 @@ export class ReviewService {
       { upsert: true },
     );
 
-    // TODO: Update the product model's averageRating and reviewCount as well if they exist there
+    await this.syncProductRating(
+      productId,
+      Math.round(averageRating * 10) / 10,
+      totalReviews,
+    );
+  }
+
+  /**
+   * Copies the summary onto the product (used for rating sort/filters) and
+   * recomputes its brand's review-weighted average.
+   */
+  private async syncProductRating(
+    productId: Types.ObjectId,
+    averageRating: number,
+    reviewCount: number,
+  ): Promise<void> {
+    const product = await this.productModel.findByIdAndUpdate(
+      productId,
+      { averageRating, reviewCount },
+      { new: true, projection: { brandId: 1 } },
+    );
+    if (!product?.brandId) return;
+
+    const brandId = String(product.brandId);
+    const [stats] = await this.productModel.aggregate<{
+      weighted: number;
+      reviews: number;
+    }>([
+      {
+        $match: {
+          // brandId may be stored as a string or an ObjectId.
+          brandId: { $in: [brandId, new Types.ObjectId(brandId)] },
+          isDeleted: { $ne: true },
+          reviewCount: { $gt: 0 },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          weighted: { $sum: { $multiply: ['$averageRating', '$reviewCount'] } },
+          reviews: { $sum: '$reviewCount' },
+        },
+      },
+    ]);
+    const brandAverage = stats?.reviews
+      ? Math.round((stats.weighted / stats.reviews) * 10) / 10
+      : 0;
+    await this.brandModel.updateOne(
+      { _id: brandId },
+      { averageRating: brandAverage },
+    );
   }
 }

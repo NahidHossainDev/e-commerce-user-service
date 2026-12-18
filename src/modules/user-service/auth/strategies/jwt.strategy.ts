@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { isLockedOut } from 'src/common/guards/account-status.util';
 import { config } from 'src/config';
 import { UserService } from 'src/modules/user-service/user/user.service';
 
@@ -25,6 +26,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const user = await this.userService.findOne(payload.sub);
     if (!user) {
       throw new UnauthorizedException();
+    }
+    // Blocked/suspended/deleted users lose access on their next request.
+    if (isLockedOut(user)) {
+      throw new UnauthorizedException(`Account is ${user.accountStatus}`);
     }
     return user;
   }
