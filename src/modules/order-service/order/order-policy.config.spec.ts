@@ -6,8 +6,10 @@ import {
 } from './order-policy.config';
 
 describe('order policy', () => {
+  const original = process.env.ALLOW_ONLINE_PAYMENTS;
   afterEach(() => {
-    delete process.env.ALLOW_ONLINE_PAYMENTS;
+    if (original === undefined) delete process.env.ALLOW_ONLINE_PAYMENTS;
+    else process.env.ALLOW_ONLINE_PAYMENTS = original;
   });
 
   describe('assertPaymentMethodAllowed', () => {
