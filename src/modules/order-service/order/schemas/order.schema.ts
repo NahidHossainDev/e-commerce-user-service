@@ -136,6 +136,12 @@ export class Order {
   @Prop()
   cancellationReason: string;
 
+  @Prop()
+  deliveryFailedAt: Date;
+
+  @Prop()
+  deliveryFailureReason: string;
+
   @Prop({ default: false })
   hasRefund: boolean;
 

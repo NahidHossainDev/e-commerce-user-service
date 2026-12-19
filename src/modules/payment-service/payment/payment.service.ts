@@ -87,6 +87,7 @@ export class PaymentService {
     if (!order) throw new NotFoundException('Order not found');
     if (
       order.status === OrderStatus.CANCELLED ||
+      order.status === OrderStatus.DELIVERY_FAILED ||
       order.billingInfo.paymentStatus === PaymentStatus.PAID
     ) {
       throw new BadRequestException('Order cannot be paid');
