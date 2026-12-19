@@ -7,7 +7,7 @@ import { validate } from 'class-validator';
 import { OrderEvents } from 'src/common/events/order.events';
 import { OrderStatus, PaymentMethod } from 'src/common/interface';
 import { UpdateCourierDto, UpdateOrderStatusDto } from './dto/order.dto';
-import { buildOrderService } from './order.spec-helpers';
+import { ACTOR, buildOrderService } from './order.spec-helpers';
 
 const OID = '64b000000000000000000001';
 
@@ -74,12 +74,16 @@ describe('OrderService courier', () => {
     const { service, emitter } = buildOrderService({
       model: { findById: jest.fn().mockResolvedValue(order) },
     });
-    await service.updateStatus(OID, {
-      status: OrderStatus.SHIPPED,
-      courierName: 'Pathao',
-      trackingNumber: 'T1',
-      trackingUrl: 'https://t.example.com/1',
-    });
+    await service.updateStatus(
+      OID,
+      {
+        status: OrderStatus.SHIPPED,
+        courierName: 'Pathao',
+        trackingNumber: 'T1',
+        trackingUrl: 'https://t.example.com/1',
+      },
+      ACTOR,
+    );
     expect(order).toMatchObject({
       status: OrderStatus.SHIPPED,
       courierName: 'Pathao',
@@ -101,10 +105,14 @@ describe('OrderService courier', () => {
       model: { findById: jest.fn().mockResolvedValue(order) },
     });
     await expect(
-      service.updateStatus(OID, {
-        status: OrderStatus.CONFIRMED,
-        courierName: 'Pathao',
-      }),
+      service.updateStatus(
+        OID,
+        {
+          status: OrderStatus.CONFIRMED,
+          courierName: 'Pathao',
+        },
+        ACTOR,
+      ),
     ).rejects.toThrow(BadRequestException);
     expect(order.save).not.toHaveBeenCalled();
   });
@@ -116,7 +124,7 @@ describe('OrderService courier', () => {
       const { service } = buildOrderService({
         model: { findById: jest.fn().mockResolvedValue(order) },
       });
-      await service.updateCourier(OID, { trackingNumber: 'N9' });
+      await service.updateCourier(OID, { trackingNumber: 'N9' }, ACTOR);
       expect(order).toMatchObject({ trackingNumber: 'N9' });
       expect(order.save).toHaveBeenCalled();
     },
@@ -133,7 +141,7 @@ describe('OrderService courier', () => {
       model: { findById: jest.fn().mockResolvedValue(order) },
     });
     await expect(
-      service.updateCourier(OID, { courierName: 'X' }),
+      service.updateCourier(OID, { courierName: 'X' }, ACTOR),
     ).rejects.toThrow(BadRequestException);
     expect(order.save).not.toHaveBeenCalled();
   });
@@ -142,14 +150,14 @@ describe('OrderService courier', () => {
     const { service } = buildOrderService({
       model: { findById: jest.fn().mockResolvedValue(null) },
     });
-    await expect(service.updateCourier(OID, {})).rejects.toThrow(
+    await expect(service.updateCourier(OID, {}, ACTOR)).rejects.toThrow(
       BadRequestException,
     );
     await expect(
-      service.updateCourier(OID, { courierName: 'X' }),
+      service.updateCourier(OID, { courierName: 'X' }, ACTOR),
     ).rejects.toThrow(NotFoundException);
     await expect(
-      service.updateCourier('nope', { courierName: 'X' }),
+      service.updateCourier('nope', { courierName: 'X' }, ACTOR),
     ).rejects.toThrow(NotFoundException);
   });
 });

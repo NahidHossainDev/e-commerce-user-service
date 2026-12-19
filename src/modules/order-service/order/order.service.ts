@@ -24,7 +24,7 @@ import {
   AddressValidationResult,
   UserEvents,
 } from 'src/common/events/user.events';
-import { IPaginatedResponse } from 'src/common/interface';
+import { IPaginatedResponse, UserRole } from 'src/common/interface';
 import {
   BLOCKED_ORDER_MESSAGE,
   BlocklistService,
@@ -66,6 +66,7 @@ import {
   UpdateShippingAddressDto,
   UpdatePaymentStatusDto,
 } from './dto/order.dto';
+import { OrderAuditEntry, OrderAuditService } from './order-audit.service';
 import { OrderQueryOptions } from './dto/order.query-options.dto';
 import {
   allowOnlinePayments,
@@ -76,6 +77,7 @@ import {
   orderFilterableFields,
   orderSearchableFields,
 } from './order.constants';
+import { OrderAuditAction } from './schemas/order-audit-log.schema';
 import {
   BillingInfo,
   Order,
@@ -155,7 +157,26 @@ export class OrderService {
     private readonly walletService: WalletService,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly blocklistService: BlocklistService,
+    private readonly audit: OrderAuditService,
   ) {}
+
+  /** Runs `fn` in one Mongo transaction (commit on success, abort on error). */
+  private async inTransaction<T>(
+    fn: (session: ClientSession) => Promise<T>,
+  ): Promise<T> {
+    const session = await this.connection.startSession();
+    session.startTransaction();
+    try {
+      const result = await fn(session);
+      await session.commitTransaction();
+      return result;
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      await session.endSession();
+    }
+  }
 
   async checkout(userId: string, payload: CheckoutDto): Promise<OrderDocument> {
     const cart = payload.selectedItems
@@ -389,7 +410,11 @@ export class OrderService {
   async updateShippingAddress(
     id: string,
     dto: UpdateShippingAddressDto,
+    actor: OrderActor,
   ): Promise<OrderDocument> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException('Order not found');
+    }
     const order = await this.orderModel.findById(id).populate('addressId');
     if (!order) throw new NotFoundException('Order not found');
 
@@ -413,7 +438,20 @@ export class OrderService {
       Object.entries(dto).filter(([, v]) => v !== undefined),
     );
     order.shippingAddress = { ...base, ...changes };
-    return order.save();
+    return this.inTransaction(async (session) => {
+      await order.save({ session });
+      await this.audit.record(
+        {
+          orderId: order._id as Types.ObjectId,
+          action: OrderAuditAction.ADDRESS_UPDATED,
+          actorId: actor.id,
+          actorRole: actor.role,
+          meta: { fields: Object.keys(changes) },
+        },
+        session,
+      );
+      return order;
+    });
   }
 
   private snapshotAddress(address: any) {
@@ -443,9 +481,10 @@ export class OrderService {
   async updateStatus(
     id: string,
     dto: UpdateOrderStatusDto,
+    actor: OrderActor,
   ): Promise<OrderDocument> {
-    const order = await this.orderModel.findById(id);
-    if (!order) throw new NotFoundException('Order not found');
+    const order = await this.findOrderOrThrow(id);
+    const fromStatus = order.status;
 
     const allowed = ORDER_STATUS_TRANSITIONS[order.status] ?? [];
     if (!allowed.includes(dto.status)) {
@@ -468,6 +507,24 @@ export class OrderService {
       );
     }
 
+    const auditEntry: OrderAuditEntry = {
+      orderId: order._id as Types.ObjectId,
+      action:
+        dto.status === OrderStatus.DELIVERY_FAILED
+          ? OrderAuditAction.DELIVERY_FAILED
+          : OrderAuditAction.STATUS_CHANGED,
+      fromStatus,
+      toStatus: dto.status,
+      actorId: actor.id,
+      actorRole: actor.role,
+      meta: {
+        reasonProvided: !!failureReason,
+        ...(Object.keys(courier).length
+          ? { courierFields: Object.keys(courier) }
+          : {}),
+      },
+    };
+
     const now = new Date();
     let refundedToWallet = 0;
     // RETURN_REQUESTED → DELIVERED (return rejected) must not count twice.
@@ -475,7 +532,7 @@ export class OrderService {
       dto.status === OrderStatus.DELIVERED && !order.deliveredAt;
 
     if (dto.status === OrderStatus.DELIVERY_FAILED) {
-      await this.failDelivery(order, failureReason as string, now);
+      await this.failDelivery(order, failureReason as string, now, auditEntry);
     } else if (dto.status === OrderStatus.CANCELLED) {
       const session = await this.connection.startSession();
       session.startTransaction();
@@ -505,6 +562,7 @@ export class OrderService {
         );
 
         await order.save({ session });
+        await this.audit.record(auditEntry, session);
         await session.commitTransaction();
       } catch (error) {
         await session.abortTransaction();
@@ -521,24 +579,27 @@ export class OrderService {
         );
       }
     } else {
-      order.status = dto.status;
-      switch (dto.status) {
-        case OrderStatus.CONFIRMED:
-          order.confirmedAt = now;
-          break;
-        case OrderStatus.SHIPPED:
-          order.shippedAt = now;
-          Object.assign(order, courier);
-          break;
-        case OrderStatus.DELIVERED:
-          order.deliveredAt = now;
-          if (order.billingInfo.paymentMethod === PaymentMethod.COD) {
-            // Cash collected on delivery.
-            order.billingInfo.paymentStatus = PaymentStatus.PAID;
-          }
-          break;
-      }
-      await order.save();
+      await this.inTransaction(async (session) => {
+        order.status = dto.status;
+        switch (dto.status) {
+          case OrderStatus.CONFIRMED:
+            order.confirmedAt = now;
+            break;
+          case OrderStatus.SHIPPED:
+            order.shippedAt = now;
+            Object.assign(order, courier);
+            break;
+          case OrderStatus.DELIVERED:
+            order.deliveredAt = now;
+            if (order.billingInfo.paymentMethod === PaymentMethod.COD) {
+              // Cash collected on delivery.
+              order.billingInfo.paymentStatus = PaymentStatus.PAID;
+            }
+            break;
+        }
+        await order.save({ session });
+        await this.audit.record(auditEntry, session);
+      });
     }
 
     void this.eventEmitter.emit(OrderEvents.ORDER_STATUS_UPDATED, {
@@ -577,6 +638,7 @@ export class OrderService {
   async updateCourier(
     id: string,
     dto: UpdateCourierDto,
+    actor: OrderActor,
   ): Promise<OrderDocument> {
     const courier = pickCourier(dto);
     if (!Object.keys(courier).length) {
@@ -591,8 +653,24 @@ export class OrderService {
       );
     }
     Object.assign(order, courier);
-    await order.save();
-    return order;
+    return this.inTransaction(async (session) => {
+      await order.save({ session });
+      await this.audit.record(
+        {
+          orderId: order._id as Types.ObjectId,
+          action: OrderAuditAction.COURIER_UPDATED,
+          actorId: actor.id,
+          actorRole: actor.role,
+          meta: {
+            fields: Object.keys(courier),
+            courierName: order.courierName,
+            trackingNumber: order.trackingNumber,
+          },
+        },
+        session,
+      );
+      return order;
+    });
   }
 
   /** Admin: append an internal note. Returns the admin view of the order. */
@@ -606,20 +684,42 @@ export class OrderService {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException('Order not found');
     }
-    const res = await this.orderModel.updateOne(
-      { _id: new Types.ObjectId(id) },
-      {
-        $push: {
-          adminNotes: {
-            note,
-            byUserId: new Types.ObjectId(actor.id),
-            createdAt: new Date(),
+    await this.inTransaction(async (session) => {
+      const res = await this.orderModel.updateOne(
+        { _id: new Types.ObjectId(id) },
+        {
+          $push: {
+            adminNotes: {
+              note,
+              byUserId: new Types.ObjectId(actor.id),
+              createdAt: new Date(),
+            },
           },
         },
-      },
-    );
-    if (!res.matchedCount) throw new NotFoundException('Order not found');
+        { session },
+      );
+      if (!res.matchedCount) throw new NotFoundException('Order not found');
+      await this.audit.record(
+        {
+          orderId: id,
+          action: OrderAuditAction.NOTE_ADDED,
+          actorId: actor.id,
+          actorRole: actor.role,
+          meta: { noteLength: note.length },
+        },
+        session,
+      );
+    });
     return this.findOneForAdmin(id);
+  }
+
+  /** Admin: audit trail, newest first. */
+  async getAuditLog(id: string) {
+    const exists =
+      Types.ObjectId.isValid(id) &&
+      (await this.orderModel.exists({ _id: new Types.ObjectId(id) }));
+    if (!exists) throw new NotFoundException('Order not found');
+    return this.audit.listForOrder(id);
   }
 
   private async findOrderOrThrow(id: string): Promise<OrderDocument> {
@@ -640,6 +740,7 @@ export class OrderService {
     order: OrderDocument,
     reason: string,
     now: Date,
+    auditEntry: OrderAuditEntry,
   ): Promise<void> {
     const session = await this.connection.startSession();
     session.startTransaction();
@@ -666,6 +767,7 @@ export class OrderService {
       }
 
       await order.save({ session });
+      await this.audit.record(auditEntry, session);
       await session.commitTransaction();
     } catch (error) {
       await session.abortTransaction();
@@ -1044,10 +1146,11 @@ export class OrderService {
       );
     }
 
-    return this.updateStatus(order._id as string, {
-      status: OrderStatus.CANCELLED,
-      reason: dto.reason,
-    });
+    return this.updateStatus(
+      (order._id as Types.ObjectId).toString(),
+      { status: OrderStatus.CANCELLED, reason: dto.reason },
+      { id: userId, role: UserRole.CUSTOMER },
+    );
   }
 
   async retryPayment(

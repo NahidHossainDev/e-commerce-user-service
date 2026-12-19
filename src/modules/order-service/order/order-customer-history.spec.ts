@@ -80,6 +80,7 @@ describe('OrderService admin views', () => {
       {} as any,
       userModel,
       blocklistMustNotBeUsed,
+      {} as any,
     );
 
   it('findOneForAdmin populates userId with the safe select only', async () => {

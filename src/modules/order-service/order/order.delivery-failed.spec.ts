@@ -12,6 +12,7 @@ import {
 } from 'src/common/interface';
 import { validateRefundEligibility } from '../refund/refund.helpers';
 import { OrderService } from './order.service';
+import { ACTOR } from './order.spec-helpers';
 
 const OID = '64b000000000000000000001';
 const UID = '64b000000000000000000002';
@@ -44,6 +45,7 @@ describe('OrderService DELIVERY_FAILED', () => {
   let emitter: any;
   let couponService: any;
   let session: any;
+  let audit: any;
 
   const build = (status: OrderStatus) => {
     order = makeOrder(status);
@@ -55,6 +57,7 @@ describe('OrderService DELIVERY_FAILED', () => {
       abortTransaction: jest.fn().mockResolvedValue(undefined),
       endSession: jest.fn().mockResolvedValue(undefined),
     };
+    audit = { record: jest.fn().mockResolvedValue(undefined) };
     const model: any = { findById: jest.fn().mockResolvedValue(order) };
     const connection: any = {
       startSession: jest.fn().mockResolvedValue(session),
@@ -69,15 +72,20 @@ describe('OrderService DELIVERY_FAILED', () => {
       {} as any,
       {} as any,
       {} as any,
+      audit,
     );
   };
 
   it('SHIPPED -> DELIVERY_FAILED restores stock, coupon and fails payment', async () => {
     build(OrderStatus.SHIPPED);
-    const result = await service.updateStatus(OID, {
-      status: OrderStatus.DELIVERY_FAILED,
-      reason: '  Customer refused  ',
-    });
+    const result = await service.updateStatus(
+      OID,
+      {
+        status: OrderStatus.DELIVERY_FAILED,
+        reason: '  Customer refused  ',
+      },
+      ACTOR,
+    );
 
     expect(result.status).toBe(OrderStatus.DELIVERY_FAILED);
     expect(order.deliveryFailureReason).toBe('Customer refused');
@@ -108,10 +116,14 @@ describe('OrderService DELIVERY_FAILED', () => {
 
   it('does not count as a sale (no ORDER_DELIVERED, no deliveredAt)', async () => {
     build(OrderStatus.SHIPPED);
-    await service.updateStatus(OID, {
-      status: OrderStatus.DELIVERY_FAILED,
-      reason: 'Unreachable',
-    });
+    await service.updateStatus(
+      OID,
+      {
+        status: OrderStatus.DELIVERY_FAILED,
+        reason: 'Unreachable',
+      },
+      ACTOR,
+    );
     const events = emitter.emit.mock.calls.map((c: any[]) => c[0]);
     expect(events).not.toContain(OrderEvents.ORDER_DELIVERED);
     expect(events).toContain(OrderEvents.ORDER_STATUS_UPDATED);
@@ -130,10 +142,14 @@ describe('OrderService DELIVERY_FAILED', () => {
     async (r) => {
       build(OrderStatus.SHIPPED);
       await expect(
-        service.updateStatus(OID, {
-          status: OrderStatus.DELIVERY_FAILED,
-          reason: r as any,
-        }),
+        service.updateStatus(
+          OID,
+          {
+            status: OrderStatus.DELIVERY_FAILED,
+            reason: r as any,
+          },
+          ACTOR,
+        ),
       ).rejects.toThrow(BadRequestException);
       expect(order.save).not.toHaveBeenCalled();
       expect(emitter.emitAsync).not.toHaveBeenCalled();
@@ -149,10 +165,14 @@ describe('OrderService DELIVERY_FAILED', () => {
   ])('rejects %s -> DELIVERY_FAILED', async (from) => {
     build(from);
     await expect(
-      service.updateStatus(OID, {
-        status: OrderStatus.DELIVERY_FAILED,
-        reason: 'x',
-      }),
+      service.updateStatus(
+        OID,
+        {
+          status: OrderStatus.DELIVERY_FAILED,
+          reason: 'x',
+        },
+        ACTOR,
+      ),
     ).rejects.toThrow(BadRequestException);
     expect(order.save).not.toHaveBeenCalled();
   });
@@ -162,7 +182,7 @@ describe('OrderService DELIVERY_FAILED', () => {
     async (to) => {
       build(OrderStatus.DELIVERY_FAILED);
       await expect(
-        service.updateStatus(OID, { status: to, reason: 'x' }),
+        service.updateStatus(OID, { status: to, reason: 'x' }, ACTOR),
       ).rejects.toThrow(BadRequestException);
       expect(order.save).not.toHaveBeenCalled();
     },
@@ -172,10 +192,14 @@ describe('OrderService DELIVERY_FAILED', () => {
     build(OrderStatus.SHIPPED);
     emitter.emitAsync.mockRejectedValue(new Error('boom'));
     await expect(
-      service.updateStatus(OID, {
-        status: OrderStatus.DELIVERY_FAILED,
-        reason: 'x',
-      }),
+      service.updateStatus(
+        OID,
+        {
+          status: OrderStatus.DELIVERY_FAILED,
+          reason: 'x',
+        },
+        ACTOR,
+      ),
     ).rejects.toThrow('boom');
     expect(session.abortTransaction).toHaveBeenCalled();
     expect(couponService.decrementUsage).not.toHaveBeenCalled();

@@ -11,13 +11,19 @@ import {
 } from 'src/modules/user-service/address/address.schema';
 import { User, UserSchema } from 'src/modules/user-service/user/user.schema';
 import { AdminOrderController, OrderController } from './controller';
+import { OrderAuditService } from './order-audit.service';
 import { OrderService } from './order.service';
+import {
+  OrderAuditLog,
+  OrderAuditLogSchema,
+} from './schemas/order-audit-log.schema';
 import { Order, OrderSchema } from './schemas/order.schema';
 
 @Module({
   imports: [
     MongooseModule.forFeature([
       { name: Order.name, schema: OrderSchema },
+      { name: OrderAuditLog.name, schema: OrderAuditLogSchema },
       { name: Address.name, schema: AddressSchema },
       { name: User.name, schema: UserSchema },
     ]),
@@ -28,7 +34,7 @@ import { Order, OrderSchema } from './schemas/order.schema';
     WalletModule,
   ],
   controllers: [OrderController, AdminOrderController],
-  providers: [OrderService],
+  providers: [OrderService, OrderAuditService],
   exports: [OrderService],
 })
 export class OrderModule {}

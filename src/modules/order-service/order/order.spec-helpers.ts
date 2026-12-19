@@ -1,5 +1,7 @@
 import { OrderService } from './order.service';
 
+export const ACTOR = { id: '64b0000000000000000000aa', role: 'ADMIN' };
+
 /** Shared builder for OrderService unit specs (positional constructor). */
 export function buildOrderService(
   overrides: {
@@ -7,6 +9,7 @@ export function buildOrderService(
     emitter?: any;
     connection?: any;
     couponService?: any;
+    audit?: any;
   } = {},
 ) {
   const session = {
@@ -23,6 +26,10 @@ export function buildOrderService(
   const connection = overrides.connection ?? {
     startSession: jest.fn().mockResolvedValue(session),
   };
+  const audit = overrides.audit ?? {
+    record: jest.fn().mockResolvedValue(undefined),
+    listForOrder: jest.fn().mockResolvedValue([]),
+  };
   const service = new OrderService(
     model,
     {} as any,
@@ -35,6 +42,7 @@ export function buildOrderService(
     {} as any,
     {} as any,
     {} as any,
+    audit,
   );
-  return { service, model, emitter, connection, session };
+  return { service, model, emitter, connection, session, audit };
 }

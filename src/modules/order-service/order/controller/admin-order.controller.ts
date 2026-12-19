@@ -29,7 +29,12 @@ import {
 } from '../dto/order.dto';
 import { CustomerOrderHistoryDto } from '../dto/customer-history.dto';
 import { OrderQueryOptions } from '../dto/order.query-options.dto';
-import { OrderService } from '../order.service';
+import { OrderActor, OrderService } from '../order.service';
+
+const toActor = (user: UserDocument): OrderActor => ({
+  id: user._id.toString(),
+  role: user.primaryRole,
+});
 
 @ApiTags('Admin Orders')
 @ApiBearerAuth()
@@ -61,6 +66,14 @@ export class AdminOrderController {
     return this.orderService.getCustomerHistory(userId);
   }
 
+  @Get(':id/audit')
+  @ApiOperation({
+    summary: 'Audit trail of staff actions on an order (newest first)',
+  })
+  audit(@Param('id') id: string) {
+    return this.orderService.getAuditLog(id);
+  }
+
   @Get(':id')
   @ApiOperation({ summary: 'Get order details by system ID' })
   findOne(@Param('id') id: string) {
@@ -69,8 +82,12 @@ export class AdminOrderController {
 
   @Patch('status/:id')
   @ApiOperation({ summary: 'Update order status' })
-  updateStatus(@Param('id') id: string, @Body() dto: UpdateOrderStatusDto) {
-    return this.orderService.updateStatus(id, dto);
+  updateStatus(
+    @Param('id') id: string,
+    @Body() dto: UpdateOrderStatusDto,
+    @CurrentUser() user: UserDocument,
+  ) {
+    return this.orderService.updateStatus(id, dto, toActor(user));
   }
 
   @Post(':id/notes')
@@ -82,10 +99,7 @@ export class AdminOrderController {
     @Body() dto: AddOrderNoteDto,
     @CurrentUser() user: UserDocument,
   ) {
-    return this.orderService.addAdminNote(id, dto, {
-      id: user._id.toString(),
-      role: user.primaryRole,
-    });
+    return this.orderService.addAdminNote(id, dto, toActor(user));
   }
 
   @Patch(':id/courier')
@@ -93,8 +107,12 @@ export class AdminOrderController {
     summary:
       'Set courier name / tracking number / tracking URL (CONFIRMED, PACKED or SHIPPED only)',
   })
-  updateCourier(@Param('id') id: string, @Body() dto: UpdateCourierDto) {
-    return this.orderService.updateCourier(id, dto);
+  updateCourier(
+    @Param('id') id: string,
+    @Body() dto: UpdateCourierDto,
+    @CurrentUser() user: UserDocument,
+  ) {
+    return this.orderService.updateCourier(id, dto, toActor(user));
   }
 
   @Patch('shipping-address/:id')
@@ -105,8 +123,9 @@ export class AdminOrderController {
   updateShippingAddress(
     @Param('id') id: string,
     @Body() dto: UpdateShippingAddressDto,
+    @CurrentUser() user: UserDocument,
   ) {
-    return this.orderService.updateShippingAddress(id, dto);
+    return this.orderService.updateShippingAddress(id, dto, toActor(user));
   }
 
   @Patch('payment-status/:id')
