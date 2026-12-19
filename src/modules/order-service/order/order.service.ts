@@ -78,7 +78,11 @@ const ORDER_STATUS_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus[]>> = {
     OrderStatus.CANCELLED,
   ],
   [OrderStatus.PACKED]: [OrderStatus.SHIPPED, OrderStatus.CANCELLED],
-  [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED, OrderStatus.RETURNED],
+  [OrderStatus.SHIPPED]: [
+    OrderStatus.DELIVERED,
+    OrderStatus.RETURNED,
+    OrderStatus.DELIVERY_FAILED,
+  ],
   [OrderStatus.DELIVERED]: [
     OrderStatus.RETURN_REQUESTED,
     OrderStatus.RETURNED,
@@ -87,6 +91,7 @@ const ORDER_STATUS_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus[]>> = {
   [OrderStatus.RETURN_REQUESTED]: [OrderStatus.RETURNED, OrderStatus.DELIVERED],
   [OrderStatus.RETURNED]: [OrderStatus.REFUNDED],
   [OrderStatus.CANCELLED]: [],
+  [OrderStatus.DELIVERY_FAILED]: [],
   [OrderStatus.REFUNDED]: [],
 };
 
@@ -355,9 +360,26 @@ export class OrderService {
 
   private snapshotAddress(address: any) {
     if (!address) return undefined;
-    const { fullName, phoneNumber, type, street, city, state, postalCode, country } =
-      address;
-    return { fullName, phoneNumber, type, street, city, state, postalCode, country };
+    const {
+      fullName,
+      phoneNumber,
+      type,
+      street,
+      city,
+      state,
+      postalCode,
+      country,
+    } = address;
+    return {
+      fullName,
+      phoneNumber,
+      type,
+      street,
+      city,
+      state,
+      postalCode,
+      country,
+    };
   }
 
   async updateStatus(
@@ -374,13 +396,22 @@ export class OrderService {
       );
     }
 
+    const failureReason = dto.reason?.trim();
+    if (dto.status === OrderStatus.DELIVERY_FAILED && !failureReason) {
+      throw new BadRequestException(
+        'A reason is required when marking delivery as failed',
+      );
+    }
+
     const now = new Date();
     let refundedToWallet = 0;
     // RETURN_REQUESTED → DELIVERED (return rejected) must not count twice.
     const firstDelivery =
       dto.status === OrderStatus.DELIVERED && !order.deliveredAt;
 
-    if (dto.status === OrderStatus.CANCELLED) {
+    if (dto.status === OrderStatus.DELIVERY_FAILED) {
+      await this.failDelivery(order, failureReason as string, now);
+    } else if (dto.status === OrderStatus.CANCELLED) {
       const session = await this.connection.startSession();
       session.startTransaction();
       try {
@@ -448,7 +479,10 @@ export class OrderService {
       orderId: order.orderId,
       userId: order.userId?.toString(),
       status: order.status,
-      reason: order.cancellationReason,
+      reason:
+        dto.status === OrderStatus.DELIVERY_FAILED
+          ? order.deliveryFailureReason
+          : order.cancellationReason,
       refundedToWallet,
     });
 
@@ -464,6 +498,58 @@ export class OrderService {
     }
 
     return order;
+  }
+
+  /**
+   * SHIPPED → DELIVERY_FAILED (COD refused / customer unreachable). One
+   * transaction: stock goes back, payment is marked FAILED (cash never
+   * collected). Not a sale: no ORDER_DELIVERED event, salesCount untouched.
+   */
+  private async failDelivery(
+    order: OrderDocument,
+    reason: string,
+    now: Date,
+  ): Promise<void> {
+    const session = await this.connection.startSession();
+    session.startTransaction();
+    try {
+      order.status = OrderStatus.DELIVERY_FAILED;
+      order.deliveryFailedAt = now;
+      order.deliveryFailureReason = reason;
+      order.billingInfo.paymentStatus = PaymentStatus.FAILED;
+      order.billingInfo.paymentFailureReason = `Delivery failed: ${reason}`;
+
+      for (const item of order.items) {
+        await this.eventEmitter.emitAsync(
+          InventoryEvents.ADJUST_STOCK,
+          new InventoryAdjustEvent({
+            productId: item.productId.toString(),
+            quantity: item.quantity,
+            type: InventoryTransactionType.RETURN,
+            variantSku: item.variantSku,
+            referenceId: order.orderId,
+            reason: `Delivery failed: ${order.orderId}`,
+            session,
+          }),
+        );
+      }
+
+      await order.save({ session });
+      await session.commitTransaction();
+    } catch (error) {
+      await session.abortTransaction();
+      throw error;
+    } finally {
+      await session.endSession();
+    }
+
+    if (order.billingInfo?.appliedCouponId) {
+      await this.couponService.decrementUsage(
+        order.billingInfo.appliedCouponId.toString(),
+        order.userId.toString(),
+        (order._id as Types.ObjectId).toString(),
+      );
+    }
   }
 
   /**
@@ -782,6 +868,11 @@ export class OrderService {
               $cond: [{ $eq: ['$status', OrderStatus.CANCELLED] }, 1, 0],
             },
           },
+          deliveryFailedOrders: {
+            $sum: {
+              $cond: [{ $eq: ['$status', OrderStatus.DELIVERY_FAILED] }, 1, 0],
+            },
+          },
         },
       },
     ]);
@@ -795,6 +886,7 @@ export class OrderService {
         shippedOrders: 0,
         deliveredOrders: 0,
         cancelledOrders: 0,
+        deliveryFailedOrders: 0,
       }
     );
   }
@@ -848,11 +940,14 @@ export class OrderService {
     }
 
     // Dynamic Delivery Fee calculation via DeliveryConfigService
-    const deliveryResult = await this.deliveryConfigService.calculateDeliveryFee(
-      discountedSubTotal,
-      city,
-      coupon ? { discountType: coupon.discountType, code: coupon.code } : undefined,
-    );
+    const deliveryResult =
+      await this.deliveryConfigService.calculateDeliveryFee(
+        discountedSubTotal,
+        city,
+        coupon
+          ? { discountType: coupon.discountType, code: coupon.code }
+          : undefined,
+      );
     const deliveryCharge = deliveryResult.deliveryFee;
 
     const payableAmount = Math.max(

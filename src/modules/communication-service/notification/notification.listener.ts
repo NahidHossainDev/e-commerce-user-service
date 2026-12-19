@@ -2,10 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import {
-  OrderCreatedEvent,
-  OrderEvents,
-} from 'src/common/events/order.events';
+import { OrderCreatedEvent, OrderEvents } from 'src/common/events/order.events';
 import { OrderStatus } from 'src/common/interface';
 import { config } from 'src/config';
 import {
@@ -47,7 +44,9 @@ export class NotificationListener {
 
   @OnEvent(OrderEvents.ORDER_CREATED)
   async handleOrderCreatedEvent(event: OrderCreatedEvent) {
-    this.logger.log(`Handling order created notification for order: ${event.orderId}`);
+    this.logger.log(
+      `Handling order created notification for order: ${event.orderId}`,
+    );
     try {
       await this.notificationService.send({
         recipientId: event.userId,
@@ -125,6 +124,12 @@ export class NotificationListener {
           category = NotificationCategory.ORDER_CANCELLED;
           title = 'Order Cancelled';
           message = `Your order #${event.orderId} has been cancelled.${event.reason ? ` Reason: ${event.reason}` : ''}`;
+          break;
+
+        case OrderStatus.DELIVERY_FAILED:
+          category = NotificationCategory.ORDER_DELIVERY_FAILED;
+          title = 'Delivery Failed';
+          message = `We could not deliver your order #${event.orderId}.${event.reason ? ` Reason: ${event.reason}` : ''} The items have been returned to stock.`;
           break;
 
         default:
@@ -409,7 +414,9 @@ export class NotificationListener {
 
   @OnEvent(AUTH_EVENTS.PASSWORD_RESET_REQUESTED)
   async handlePasswordResetRequestedEvent(event: PasswordResetRequestedEvent) {
-    this.logger.log(`Handling password reset requested event for: ${event.email}`);
+    this.logger.log(
+      `Handling password reset requested event for: ${event.email}`,
+    );
     try {
       await this.notificationService.sendPasswordReset(
         event.email,

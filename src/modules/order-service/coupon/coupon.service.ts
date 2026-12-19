@@ -46,7 +46,9 @@ export class CouponService {
       throw new BadRequestException('Percentage discount cannot exceed 100%');
     }
     if (new Date(payload.validTo) <= new Date(payload.validFrom)) {
-      throw new BadRequestException('Validity end date must be after start date');
+      throw new BadRequestException(
+        'Validity end date must be after start date',
+      );
     }
 
     const existing = await this.couponModel.findOne({
@@ -136,7 +138,9 @@ export class CouponService {
       dto.validFrom &&
       new Date(dto.validTo) <= new Date(dto.validFrom)
     ) {
-      throw new BadRequestException('Validity end date must be after start date');
+      throw new BadRequestException(
+        'Validity end date must be after start date',
+      );
     }
 
     const updatePayload: any = { ...dto };
@@ -240,15 +244,14 @@ export class CouponService {
     const [userOrderCount, candidateCoupons] = await Promise.all([
       this.orderModel.countDocuments({
         userId: userObjectId,
-        status: { $ne: OrderStatus.CANCELLED },
+        status: {
+          $nin: [OrderStatus.CANCELLED, OrderStatus.DELIVERY_FAILED],
+        },
       }),
       this.couponModel
         .find({
           ...baseQuery,
-          $or: [
-            { isPublic: true },
-            { eligibleUserIds: userObjectId },
-          ],
+          $or: [{ isPublic: true }, { eligibleUserIds: userObjectId }],
         })
         .sort({ createdAt: -1 })
         .lean(),
@@ -287,7 +290,8 @@ export class CouponService {
         userUsage >= coupon.usageLimitPerUser
       ) {
         isEligible = false;
-        reasonIfNotEligible = 'You have reached the usage limit for this coupon';
+        reasonIfNotEligible =
+          'You have reached the usage limit for this coupon';
       } else if (coupon.isFirstOrderOnly && !isNewUser) {
         isEligible = false;
         reasonIfNotEligible = 'Valid only on your first order';
@@ -372,7 +376,9 @@ export class CouponService {
       }
       const orderCount = await this.orderModel.countDocuments({
         userId: new Types.ObjectId(userId),
-        status: { $ne: OrderStatus.CANCELLED },
+        status: {
+          $nin: [OrderStatus.CANCELLED, OrderStatus.DELIVERY_FAILED],
+        },
       });
       if (orderCount > 0) {
         throw new BadRequestException(
@@ -381,13 +387,12 @@ export class CouponService {
       }
     }
 
-    if (
-      coupon.eligibleUserIds &&
-      coupon.eligibleUserIds.length > 0
-    ) {
+    if (coupon.eligibleUserIds && coupon.eligibleUserIds.length > 0) {
       if (
         !userId ||
-        !coupon.eligibleUserIds.some((id) => id.toString() === userId.toString())
+        !coupon.eligibleUserIds.some(
+          (id) => id.toString() === userId.toString(),
+        )
       ) {
         throw new BadRequestException(
           'This coupon is not valid for your account',
@@ -416,18 +421,17 @@ export class CouponService {
     payload: ICouponUsagePayload,
     session?: ClientSession,
   ): Promise<void> {
-    const coupon = await this.couponModel
-      .findOneAndUpdate(
-        {
-          _id: new Types.ObjectId(payload.couponId),
-          $or: [
-            { usageLimit: 0 },
-            { $expr: { $lt: ['$usageCount', '$usageLimit'] } },
-          ],
-        },
-        { $inc: { usageCount: 1 } },
-        { session: session || null, new: true },
-      );
+    const coupon = await this.couponModel.findOneAndUpdate(
+      {
+        _id: new Types.ObjectId(payload.couponId),
+        $or: [
+          { usageLimit: 0 },
+          { $expr: { $lt: ['$usageCount', '$usageLimit'] } },
+        ],
+      },
+      { $inc: { usageCount: 1 } },
+      { session: session || null, new: true },
+    );
 
     if (!coupon) {
       throw new BadRequestException(
@@ -549,4 +553,3 @@ export class CouponService {
     });
   }
 }
-
