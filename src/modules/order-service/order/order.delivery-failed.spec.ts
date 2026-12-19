@@ -1,7 +1,7 @@
 // uuid ships ESM only, which jest does not transform here.
 jest.mock('uuid', () => ({ v7: () => 'uuid', validate: () => true }));
 
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { InventoryEvents } from 'src/common/events/inventory.events';
 import { InventoryTransactionType } from 'src/common/events/inventory.events';
 import { OrderEvents } from 'src/common/events/order.events';
@@ -46,6 +46,8 @@ describe('OrderService DELIVERY_FAILED', () => {
   let couponService: any;
   let session: any;
   let audit: any;
+  let wallet: any;
+  let model: any;
 
   const build = (status: OrderStatus) => {
     order = makeOrder(status);
@@ -58,7 +60,8 @@ describe('OrderService DELIVERY_FAILED', () => {
       endSession: jest.fn().mockResolvedValue(undefined),
     };
     audit = { record: jest.fn().mockResolvedValue(undefined) };
-    const model: any = { findById: jest.fn().mockResolvedValue(order) };
+    wallet = { creditRefund: jest.fn().mockResolvedValue(undefined) };
+    model = { findById: jest.fn().mockResolvedValue(order) };
     const connection: any = {
       startSession: jest.fn().mockResolvedValue(session),
     };
@@ -69,7 +72,7 @@ describe('OrderService DELIVERY_FAILED', () => {
       {} as any,
       emitter,
       connection,
-      {} as any,
+      wallet,
       {} as any,
       {} as any,
       audit,
@@ -211,5 +214,98 @@ describe('OrderService DELIVERY_FAILED', () => {
         status: OrderStatus.DELIVERY_FAILED,
       } as any),
     ).toThrow(BadRequestException);
+  });
+
+  const fail = () =>
+    service.updateStatus(
+      OID,
+      { status: OrderStatus.DELIVERY_FAILED, reason: 'refused' },
+      ACTOR,
+    );
+
+  describe('guards inside the transaction', () => {
+    it('re-reads the order with the session and 409s when no longer SHIPPED', async () => {
+      build(OrderStatus.SHIPPED);
+      model.findById
+        .mockResolvedValueOnce(order) // initial load
+        .mockResolvedValueOnce({ ...order, status: OrderStatus.DELIVERED });
+      await expect(fail()).rejects.toThrow(ConflictException);
+      expect(model.findById).toHaveBeenLastCalledWith(order._id, null, {
+        session,
+      });
+      expect(session.abortTransaction).toHaveBeenCalled();
+      expect(emitter.emitAsync).not.toHaveBeenCalled();
+      expect(order.save).not.toHaveBeenCalled();
+      expect(couponService.decrementUsage).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['hasRefund', { hasRefund: true }],
+      ['refundIds', { refundIds: ['r1'] }],
+      ['totalRefundedAmount', { totalRefundedAmount: 50 }],
+    ])('400s when the order has a refund (%s)', async (_n, extra) => {
+      build(OrderStatus.SHIPPED);
+      model.findById
+        .mockResolvedValueOnce(order)
+        .mockResolvedValueOnce({ ...order, ...extra });
+      await expect(fail()).rejects.toThrow(BadRequestException);
+      expect(emitter.emitAsync).not.toHaveBeenCalled();
+      expect(order.save).not.toHaveBeenCalled();
+      expect(wallet.creditRefund).not.toHaveBeenCalled();
+      expect(couponService.decrementUsage).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('prepaid money', () => {
+    it('COD with nothing prepaid credits no wallet and fails payment', async () => {
+      build(OrderStatus.SHIPPED);
+      await fail();
+      expect(wallet.creditRefund).not.toHaveBeenCalled();
+      expect(order.billingInfo.paymentStatus).toBe(PaymentStatus.FAILED);
+    });
+
+    it('returns walletUsed + cashbackUsed to the wallet in the transaction', async () => {
+      build(OrderStatus.SHIPPED);
+      order.billingInfo.walletUsed = 100;
+      order.billingInfo.cashbackUsed = 50;
+      await fail();
+      expect(wallet.creditRefund).toHaveBeenCalledWith(
+        UID,
+        150,
+        'ORDER-DELIVERY-FAILED-ORD-1',
+        session,
+      );
+      expect(order.totalRefundedAmount).toBe(150);
+      // COD portion was never collected
+      expect(order.billingInfo.paymentStatus).toBe(PaymentStatus.FAILED);
+      const payload = emitter.emit.mock.calls.find(
+        (c: any[]) => c[0] === OrderEvents.ORDER_STATUS_UPDATED,
+      )[1];
+      expect(payload.refundedToWallet).toBe(150);
+    });
+
+    it('returns a PAID online payment plus wallet portion and marks REFUNDED', async () => {
+      build(OrderStatus.SHIPPED);
+      order.billingInfo.paymentMethod = PaymentMethod.SSL;
+      order.billingInfo.paymentStatus = PaymentStatus.PAID;
+      order.billingInfo.walletUsed = 200;
+      await fail();
+      expect(wallet.creditRefund).toHaveBeenCalledWith(
+        UID,
+        1000,
+        'ORDER-DELIVERY-FAILED-ORD-1',
+        session,
+      );
+      expect(order.billingInfo.paymentStatus).toBe(PaymentStatus.REFUNDED);
+    });
+
+    it('aborts everything when the wallet credit fails', async () => {
+      build(OrderStatus.SHIPPED);
+      order.billingInfo.walletUsed = 100;
+      wallet.creditRefund.mockRejectedValue(new Error('db'));
+      await expect(fail()).rejects.toThrow();
+      expect(session.abortTransaction).toHaveBeenCalled();
+      expect(couponService.decrementUsage).not.toHaveBeenCalled();
+    });
   });
 });

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   HttpException,
   Injectable,
   InternalServerErrorException,
@@ -616,7 +617,7 @@ export class OrderService {
       dto.status === OrderStatus.DELIVERED && !order.deliveredAt;
 
     if (dto.status === OrderStatus.DELIVERY_FAILED) {
-      await this.failDelivery(
+      refundedToWallet = await this.failDelivery(
         order,
         failureReason as string,
         now,
@@ -850,8 +851,15 @@ export class OrderService {
 
   /**
    * SHIPPED → DELIVERY_FAILED (COD refused / customer unreachable). One
-   * transaction: stock goes back, payment is marked FAILED (cash never
-   * collected). Not a sale: no ORDER_DELIVERED event, salesCount untouched.
+   * transaction: stock goes back, unpaid payment is marked FAILED (cash never
+   * collected), and any money the customer already paid (wallet/cashback
+   * portions, or a PAID online payment) goes back to their wallet exactly like
+   * a cancellation. Not a sale: no ORDER_DELIVERED event, salesCount untouched.
+   *
+   * Guards (checked on a fresh read inside the transaction): the order must
+   * still be SHIPPED (409 otherwise) and must have no refund of any kind
+   * (400): a refund would restore stock/money a second time.
+   * Returns the amount credited to the wallet.
    */
   private async failDelivery(
     order: OrderDocument,
@@ -859,13 +867,29 @@ export class OrderService {
     now: Date,
     auditEntry: OrderAuditEntry,
     restore?: () => void,
-  ): Promise<void> {
-    await this.inTransaction(async (session) => {
+  ): Promise<number> {
+    const refunded = await this.inTransaction(async (session) => {
+      const fresh: any = await this.orderModel.findById(order._id, null, {
+        session,
+      });
+      if (!fresh || fresh.status !== OrderStatus.SHIPPED) {
+        throw new ConflictException(
+          `Order is no longer SHIPPED (now ${fresh?.status ?? 'missing'}); reload and try again`,
+        );
+      }
+      if (
+        fresh.hasRefund ||
+        (fresh.refundIds?.length ?? 0) > 0 ||
+        (fresh.totalRefundedAmount || 0) > 0
+      ) {
+        throw new BadRequestException(
+          'This order has a refund request or refunded amount; resolve it in the refund flow before marking delivery as failed',
+        );
+      }
+
       order.status = OrderStatus.DELIVERY_FAILED;
       order.deliveryFailedAt = now;
       order.deliveryFailureReason = reason;
-      order.billingInfo.paymentStatus = PaymentStatus.FAILED;
-      order.billingInfo.paymentFailureReason = `Delivery failed: ${reason}`;
 
       for (const item of order.items) {
         await this.eventEmitter.emitAsync(
@@ -882,8 +906,22 @@ export class OrderService {
         );
       }
 
+      // Prepaid money (wallet, cashback, PAID online payment) is returned to
+      // the wallet; a fully refunded payment becomes REFUNDED, otherwise the
+      // never-collected payment is FAILED.
+      const credited = await this.refundCancelledOrderToWallet(
+        order,
+        session,
+        'ORDER-DELIVERY-FAILED',
+      );
+      if (order.billingInfo.paymentStatus !== PaymentStatus.REFUNDED) {
+        order.billingInfo.paymentStatus = PaymentStatus.FAILED;
+        order.billingInfo.paymentFailureReason = `Delivery failed: ${reason}`;
+      }
+
       await order.save({ session });
       await this.audit.record(auditEntry, session);
+      return credited;
     }, restore);
 
     if (order.billingInfo?.appliedCouponId) {
@@ -893,6 +931,7 @@ export class OrderService {
         (order._id as Types.ObjectId).toString(),
       );
     }
+    return refunded;
   }
 
   /**
@@ -903,6 +942,7 @@ export class OrderService {
   private async refundCancelledOrderToWallet(
     order: OrderDocument,
     session: ClientSession,
+    referencePrefix = 'ORDER-CANCEL',
   ): Promise<number> {
     const billing = order.billingInfo;
     const fromWallet = (billing.walletUsed || 0) + (billing.cashbackUsed || 0);
@@ -924,7 +964,7 @@ export class OrderService {
     await this.walletService.creditRefund(
       order.userId.toString(),
       amount,
-      `ORDER-CANCEL-${order.orderId}`,
+      `${referencePrefix}-${order.orderId}`,
       session,
     );
     order.totalRefundedAmount = (order.totalRefundedAmount || 0) + amount;
