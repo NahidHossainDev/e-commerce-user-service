@@ -159,6 +159,23 @@ describe('NotificationListener', () => {
       );
     });
 
+    it('should create delivery failed notification', async () => {
+      await listener.handleOrderStatusUpdatedEvent({
+        orderId: 'ORD-1001',
+        userId: 'user-123',
+        status: OrderStatus.DELIVERY_FAILED,
+        reason: 'Customer refused',
+      });
+
+      expect(notificationService.send).toHaveBeenCalledWith(
+        expect.objectContaining({
+          recipientId: 'user-123',
+          category: NotificationCategory.ORDER_DELIVERY_FAILED,
+          title: 'Delivery Failed',
+        }),
+      );
+    });
+
     it('should fetch order recipient if userId is not in event', async () => {
       orderModel.findOne.mockReturnValue({
         lean: jest.fn().mockResolvedValue({ userId: 'user-fetched' }),
