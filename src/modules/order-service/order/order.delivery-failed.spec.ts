@@ -48,6 +48,8 @@ describe('OrderService DELIVERY_FAILED', () => {
   let audit: any;
   let wallet: any;
   let model: any;
+  let refundModel: any;
+  let refundExists: any;
 
   const build = (status: OrderStatus) => {
     order = makeOrder(status);
@@ -62,6 +64,12 @@ describe('OrderService DELIVERY_FAILED', () => {
     audit = { record: jest.fn().mockResolvedValue(undefined) };
     wallet = { creditRefund: jest.fn().mockResolvedValue(undefined) };
     model = { findById: jest.fn().mockResolvedValue(order) };
+    refundExists = null;
+    refundModel = {
+      exists: jest.fn().mockImplementation(() => ({
+        session: jest.fn().mockImplementation(() => Promise.resolve(refundExists)),
+      })),
+    };
     const connection: any = {
       startSession: jest.fn().mockResolvedValue(session),
     };
@@ -76,6 +84,7 @@ describe('OrderService DELIVERY_FAILED', () => {
       {} as any,
       {} as any,
       audit,
+      refundModel,
     );
   };
 
@@ -223,12 +232,21 @@ describe('OrderService DELIVERY_FAILED', () => {
       ACTOR,
     );
 
+  /** A second copy of the order as the DB holds it inside the transaction. */
+  const freshCopy = (over: any = {}) => {
+    const copy = makeOrder(order.status);
+    copy.billingInfo = { ...order.billingInfo, ...(over.billingInfo ?? {}) };
+    const { billingInfo: _b, ...rest } = over;
+    return Object.assign(copy, rest);
+  };
+
   describe('guards inside the transaction', () => {
     it('re-reads the order with the session and 409s when no longer SHIPPED', async () => {
       build(OrderStatus.SHIPPED);
+      const fresh = freshCopy({ status: OrderStatus.DELIVERED });
       model.findById
         .mockResolvedValueOnce(order) // initial load
-        .mockResolvedValueOnce({ ...order, status: OrderStatus.DELIVERED });
+        .mockResolvedValueOnce(fresh);
       await expect(fail()).rejects.toThrow(ConflictException);
       expect(model.findById).toHaveBeenLastCalledWith(order._id, null, {
         session,
@@ -236,24 +254,103 @@ describe('OrderService DELIVERY_FAILED', () => {
       expect(session.abortTransaction).toHaveBeenCalled();
       expect(emitter.emitAsync).not.toHaveBeenCalled();
       expect(order.save).not.toHaveBeenCalled();
+      expect(fresh.save).not.toHaveBeenCalled();
       expect(couponService.decrementUsage).not.toHaveBeenCalled();
     });
 
-    it.each([
-      ['hasRefund', { hasRefund: true }],
-      ['refundIds', { refundIds: ['r1'] }],
-      ['totalRefundedAmount', { totalRefundedAmount: 50 }],
-    ])('400s when the order has a refund (%s)', async (_n, extra) => {
+    it('400s when money was already refunded', async () => {
       build(OrderStatus.SHIPPED);
       model.findById
         .mockResolvedValueOnce(order)
-        .mockResolvedValueOnce({ ...order, ...extra });
+        .mockResolvedValueOnce(freshCopy({ totalRefundedAmount: 50 }));
       await expect(fail()).rejects.toThrow(BadRequestException);
       expect(emitter.emitAsync).not.toHaveBeenCalled();
-      expect(order.save).not.toHaveBeenCalled();
       expect(wallet.creditRefund).not.toHaveBeenCalled();
-      expect(couponService.decrementUsage).not.toHaveBeenCalled();
     });
+
+    it.each([
+      ['PENDING_APPROVAL'],
+      ['APPROVED'],
+      ['PROCESSING'],
+      ['COMPLETED'],
+    ])('400s when a %s refund exists', async (status) => {
+      build(OrderStatus.SHIPPED);
+      refundExists = { _id: 'r1' };
+      await expect(fail()).rejects.toThrow(/open or completed refund/);
+      const filter = refundModel.exists.mock.calls[0][0];
+      expect(filter.orderId).toBe(OID);
+      expect(filter.status.$in).toContain(status);
+      expect(filter.status.$in).not.toContain('REJECTED');
+      expect(filter.status.$in).not.toContain('CANCELLED');
+      expect(filter.status.$in).not.toContain('FAILED');
+      expect(emitter.emitAsync).not.toHaveBeenCalled();
+      expect(order.save).not.toHaveBeenCalled();
+    });
+
+    it('allows it when the order only has rejected/cancelled refund requests', async () => {
+      build(OrderStatus.SHIPPED);
+      order.hasRefund = true; // flag is never cleared by the refund module
+      order.refundIds = ['r1'];
+      refundExists = null; // no refund in a blocking status
+      const res = await fail();
+      expect(res.status).toBe(OrderStatus.DELIVERY_FAILED);
+    });
+  });
+
+  it('409s a stale DELIVERED save after DELIVERY_FAILED committed (no ORDER_DELIVERED)', async () => {
+    build(OrderStatus.SHIPPED);
+    // Loaded as SHIPPED, validated for DELIVERED, but the DB now says failed.
+    model.findById
+      .mockResolvedValueOnce(order)
+      .mockResolvedValueOnce(
+        freshCopy({ status: OrderStatus.DELIVERY_FAILED }),
+      );
+    await expect(
+      service.updateStatus(OID, { status: OrderStatus.DELIVERED }, ACTOR),
+    ).rejects.toThrow(ConflictException);
+    expect(order.save).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+    const events = emitter.emit.mock.calls.map((c: any[]) => c[0]);
+    expect(events).not.toContain(OrderEvents.ORDER_DELIVERED);
+    expect(events).not.toContain(OrderEvents.ORDER_STATUS_UPDATED);
+  });
+
+  it('409s a stale cancel when the order moved on', async () => {
+    build(OrderStatus.CONFIRMED);
+    model.findById
+      .mockResolvedValueOnce(order)
+      .mockResolvedValueOnce(freshCopy({ status: OrderStatus.SHIPPED }));
+    await expect(
+      service.updateStatus(OID, { status: OrderStatus.CANCELLED }, ACTOR),
+    ).rejects.toThrow(ConflictException);
+    expect(emitter.emitAsync).not.toHaveBeenCalled();
+    expect(couponService.decrementUsage).not.toHaveBeenCalled();
+  });
+
+  it('uses the fresh billing for the refund when a payment landed in between', async () => {
+    build(OrderStatus.SHIPPED);
+    // stale: online order, nothing paid yet, wallet 200
+    order.billingInfo = {
+      payableAmount: 1000,
+      walletUsed: 200,
+      paymentMethod: PaymentMethod.SSL,
+      paymentStatus: PaymentStatus.PENDING,
+    };
+    const fresh = freshCopy({
+      billingInfo: { paymentStatus: PaymentStatus.PAID },
+    });
+    model.findById.mockResolvedValueOnce(order).mockResolvedValueOnce(fresh);
+    const res = await fail();
+    expect(wallet.creditRefund).toHaveBeenCalledWith(
+      UID,
+      1000,
+      'ORDER-DELIVERY-FAILED-ORD-1',
+      session,
+    );
+    expect(fresh.billingInfo.paymentStatus).toBe(PaymentStatus.REFUNDED);
+    expect(fresh.save).toHaveBeenCalledWith({ session });
+    expect(order.save).not.toHaveBeenCalled();
+    expect(res).toBe(fresh);
   });
 
   describe('prepaid money', () => {

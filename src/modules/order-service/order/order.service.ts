@@ -8,6 +8,11 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import {
+  Refund,
+  RefundDocument,
+  RefundStatus,
+} from '../refund/schemas/refund.schema';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { ClientSession, Connection, Model, Types } from 'mongoose';
@@ -177,6 +182,7 @@ export class OrderService {
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly blocklistService: BlocklistService,
     private readonly audit: OrderAuditService,
+    @InjectModel(Refund.name) private readonly refundModel: Model<RefundDocument>,
   ) {}
 
   /**
@@ -567,7 +573,7 @@ export class OrderService {
     dto: UpdateOrderStatusDto,
     actor: OrderActor,
   ): Promise<OrderDocument> {
-    const order = await this.findOrderOrThrow(id);
+    let order = await this.findOrderOrThrow(id);
     const fromStatus = order.status;
 
     const allowed = ORDER_STATUS_TRANSITIONS[order.status] ?? [];
@@ -617,15 +623,18 @@ export class OrderService {
       dto.status === OrderStatus.DELIVERED && !order.deliveredAt;
 
     if (dto.status === OrderStatus.DELIVERY_FAILED) {
-      refundedToWallet = await this.failDelivery(
+      const result = await this.failDelivery(
         order,
         failureReason as string,
         now,
         auditEntry,
         restore,
       );
+      refundedToWallet = result.credited;
+      order = result.order;
     } else if (dto.status === OrderStatus.CANCELLED) {
       refundedToWallet = await this.inTransaction(async (session) => {
+        order = await this.reloadExpecting(order, fromStatus, session);
         order.status = OrderStatus.CANCELLED;
         order.cancelledAt = now;
         order.cancellationReason = dto.reason || 'No reason provided';
@@ -663,6 +672,7 @@ export class OrderService {
       }
     } else {
       await this.inTransaction(async (session) => {
+        order = await this.reloadExpecting(order, fromStatus, session);
         order.status = dto.status;
         switch (dto.status) {
           case OrderStatus.CONFIRMED:
@@ -850,42 +860,81 @@ export class OrderService {
   }
 
   /**
+   * Re-reads the order inside the transaction session and requires it to still
+   * be in the status the transition was validated against (409 otherwise), so
+   * a stale in-memory copy can never overwrite a concurrent committed change.
+   * Returns the fresh document: all mutations and money maths use it.
+   */
+  private async reloadExpecting(
+    stale: OrderDocument,
+    expected: OrderStatus,
+    session: ClientSession,
+  ): Promise<OrderDocument> {
+    const fresh = await this.orderModel.findById(stale._id, null, { session });
+    if (!fresh || fresh.status !== expected) {
+      throw new ConflictException(
+        `Order is no longer ${expected} (now ${fresh?.status ?? 'missing'}); reload and try again`,
+      );
+    }
+    return fresh;
+  }
+
+  /**
+   * Blocks DELIVERY_FAILED when money was already refunded or a refund is
+   * open/completed. Rejected/cancelled/failed refund requests do not block.
+   */
+  private async assertNoActiveRefund(
+    order: OrderDocument,
+    session: ClientSession,
+  ): Promise<void> {
+    const blocking = await this.refundModel
+      .exists({
+        orderId: order._id,
+        status: {
+          $in: [
+            RefundStatus.REQUESTED,
+            RefundStatus.PENDING_APPROVAL,
+            RefundStatus.APPROVED,
+            RefundStatus.PROCESSING,
+            RefundStatus.COMPLETED,
+          ],
+        },
+      })
+      .session(session);
+    if ((order.totalRefundedAmount || 0) > 0 || blocking) {
+      throw new BadRequestException(
+        'This order has an open or completed refund; resolve it in the refund flow before marking delivery as failed',
+      );
+    }
+  }
+
+  /**
    * SHIPPED → DELIVERY_FAILED (COD refused / customer unreachable). One
-   * transaction: stock goes back, unpaid payment is marked FAILED (cash never
-   * collected), and any money the customer already paid (wallet/cashback
-   * portions, or a PAID online payment) goes back to their wallet exactly like
-   * a cancellation. Not a sale: no ORDER_DELIVERED event, salesCount untouched.
+   * transaction on a fresh in-session read: stock goes back, unpaid payment is
+   * marked FAILED (cash never collected), and any money the customer already
+   * paid (wallet/cashback portions, or a PAID online payment) goes back to
+   * their wallet exactly like a cancellation. Not a sale: no ORDER_DELIVERED
+   * event, salesCount untouched.
    *
-   * Guards (checked on a fresh read inside the transaction): the order must
-   * still be SHIPPED (409 otherwise) and must have no refund of any kind
-   * (400): a refund would restore stock/money a second time.
-   * Returns the amount credited to the wallet.
+   * Guards: still SHIPPED (409), no refunded money / open or completed refund
+   * (400). Returns the credited amount and the document that was saved.
    */
   private async failDelivery(
-    order: OrderDocument,
+    stale: OrderDocument,
     reason: string,
     now: Date,
     auditEntry: OrderAuditEntry,
     restore?: () => void,
-  ): Promise<number> {
-    const refunded = await this.inTransaction(async (session) => {
-      const fresh: any = await this.orderModel.findById(order._id, null, {
+  ): Promise<{ credited: number; order: OrderDocument }> {
+    let saved = stale;
+    const credited = await this.inTransaction(async (session) => {
+      const order = await this.reloadExpecting(
+        stale,
+        OrderStatus.SHIPPED,
         session,
-      });
-      if (!fresh || fresh.status !== OrderStatus.SHIPPED) {
-        throw new ConflictException(
-          `Order is no longer SHIPPED (now ${fresh?.status ?? 'missing'}); reload and try again`,
-        );
-      }
-      if (
-        fresh.hasRefund ||
-        (fresh.refundIds?.length ?? 0) > 0 ||
-        (fresh.totalRefundedAmount || 0) > 0
-      ) {
-        throw new BadRequestException(
-          'This order has a refund request or refunded amount; resolve it in the refund flow before marking delivery as failed',
-        );
-      }
+      );
+      saved = order;
+      await this.assertNoActiveRefund(order, session);
 
       order.status = OrderStatus.DELIVERY_FAILED;
       order.deliveryFailedAt = now;
@@ -907,9 +956,9 @@ export class OrderService {
       }
 
       // Prepaid money (wallet, cashback, PAID online payment) is returned to
-      // the wallet; a fully refunded payment becomes REFUNDED, otherwise the
+      // the wallet; a refunded online payment becomes REFUNDED, otherwise the
       // never-collected payment is FAILED.
-      const credited = await this.refundCancelledOrderToWallet(
+      const amount = await this.refundCancelledOrderToWallet(
         order,
         session,
         'ORDER-DELIVERY-FAILED',
@@ -921,9 +970,10 @@ export class OrderService {
 
       await order.save({ session });
       await this.audit.record(auditEntry, session);
-      return credited;
+      return amount;
     }, restore);
 
+    const order = saved;
     if (order.billingInfo?.appliedCouponId) {
       try {
         await this.couponService.decrementUsage(
@@ -938,7 +988,7 @@ export class OrderService {
         );
       }
     }
-    return refunded;
+    return { credited, order };
   }
 
   /**
@@ -1752,13 +1802,14 @@ export class OrderService {
       // Paid after the customer cancelled (e.g. simulator page left open):
       // give the money back as wallet balance.
       if (order.billingInfo.paymentStatus === PaymentStatus.REFUNDED) return;
+      const reference = `ORDER-CANCEL-${order.orderId}`;
       const session = await this.connection.startSession();
       try {
         await session.withTransaction(async () => {
           await this.walletService.creditRefund(
             order.userId.toString(),
             event.amount,
-            `ORDER-CANCEL-${order.orderId}`,
+            reference,
             session,
           );
           order.billingInfo.paymentStatus = PaymentStatus.REFUNDED;

@@ -60,6 +60,7 @@ describe('OrderService payments', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     );
   });
 
@@ -199,6 +200,7 @@ describe('OrderService.checkout blocklist', () => {
       {} as any,
       userModelMustNotBeUsed,
       blocklist,
+      {} as any,
       {} as any,
     );
     // stop right after the blocklist check when allowed

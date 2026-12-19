@@ -17,6 +17,10 @@ import {
   OrderAuditLog,
   OrderAuditLogSchema,
 } from './schemas/order-audit-log.schema';
+import {
+  Refund,
+  RefundSchema,
+} from '../refund/schemas/refund.schema';
 import { Order, OrderSchema } from './schemas/order.schema';
 
 @Module({
@@ -26,6 +30,7 @@ import { Order, OrderSchema } from './schemas/order.schema';
       { name: OrderAuditLog.name, schema: OrderAuditLogSchema },
       { name: Address.name, schema: AddressSchema },
       { name: User.name, schema: UserSchema },
+      { name: Refund.name, schema: RefundSchema },
     ]),
     BlocklistModule,
     CartModule,
