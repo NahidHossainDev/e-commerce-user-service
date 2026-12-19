@@ -68,10 +68,10 @@ describe('inTransaction resilience', () => {
     order.billingInfo.paymentStatus = PaymentStatus.PAID;
     const { service, emitter } = withOrder(order);
     const refunds: PaymentStatus[] = [];
-    (service as any).refundCancelledOrderToWallet = jest.fn(async (o: any) => {
+    (service as any).refundCancelledOrderToWallet = jest.fn((o: any) => {
       refunds.push(o.billingInfo.paymentStatus); // must be PAID on every attempt
       o.billingInfo.paymentStatus = PaymentStatus.REFUNDED;
-      return 100;
+      return Promise.resolve(100);
     });
     order.save
       .mockRejectedValueOnce(labelled('TransientTransactionError'))
