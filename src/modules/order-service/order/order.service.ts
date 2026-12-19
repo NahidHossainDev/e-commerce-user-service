@@ -25,6 +25,10 @@ import {
   UserEvents,
 } from 'src/common/events/user.events';
 import { IPaginatedResponse } from 'src/common/interface';
+import {
+  BLOCKED_ORDER_MESSAGE,
+  BlocklistService,
+} from 'src/modules/order-service/blocklist/blocklist.service';
 import { CartService } from 'src/modules/order-service/cart/cart.service';
 import { CartDocument } from 'src/modules/order-service/cart/schemas/cart.schema';
 import { CouponService } from 'src/modules/order-service/coupon/coupon.service';
@@ -118,6 +122,7 @@ export class OrderService {
     @InjectConnection() private readonly connection: Connection,
     private readonly walletService: WalletService,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    private readonly blocklistService: BlocklistService,
   ) {}
 
   async checkout(userId: string, payload: CheckoutDto): Promise<OrderDocument> {
@@ -167,6 +172,16 @@ export class OrderService {
       PaymentMethod.COD;
     assertPaymentMethodAllowed(paymentMethod);
     const online = allowOnlinePayments();
+
+    // Fake-order defence: neutral message, never reveal what matched.
+    const blocked = await this.blocklistService.isBlocked({
+      userId,
+      phone: addressResult.address?.phoneNumber,
+      street: addressResult.address?.street,
+      city: addressResult.address?.city,
+      postalCode: addressResult.address?.postalCode,
+    });
+    if (blocked) throw new BadRequestException(BLOCKED_ORDER_MESSAGE);
 
     const billingInfo = await this.calculateBilling(
       cart,

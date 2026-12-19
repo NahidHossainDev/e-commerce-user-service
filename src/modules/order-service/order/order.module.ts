@@ -1,6 +1,7 @@
 import { WalletModule } from '../../payment-service/wallet/wallet.module';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
+import { BlocklistModule } from 'src/modules/order-service/blocklist/blocklist.module';
 import { CartModule } from 'src/modules/order-service/cart/cart.module';
 import { CouponModule } from 'src/modules/order-service/coupon/coupon.module';
 import { DeliveryConfigModule } from 'src/modules/order-service/delivery/delivery-config.module';
@@ -17,6 +18,7 @@ import { Order, OrderSchema } from './schemas/order.schema';
       { name: Address.name, schema: AddressSchema },
       { name: User.name, schema: UserSchema },
     ]),
+    BlocklistModule,
     CartModule,
     CouponModule,
     DeliveryConfigModule,
