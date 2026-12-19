@@ -9,7 +9,7 @@ import { timingSafeEqual } from 'crypto';
  * storefront host's IP. The storefront forwards the visitor IP in `x-client-ip`
  * together with `x-internal-proxy-key`. We trust that header ONLY when the key
  * matches INTERNAL_PROXY_SECRET (constant-time compare); otherwise we fall
- * back to the socket/X-Forwarded-For IP, so the header cannot be spoofed.
+ * back to `req.ip` (the last X-Forwarded-For hop, via `trust proxy` = 1 in main.ts), so the header cannot be spoofed.
  */
 @Injectable()
 export class ClientIpThrottlerGuard extends ThrottlerGuard {
