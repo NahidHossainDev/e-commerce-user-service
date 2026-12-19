@@ -67,6 +67,7 @@ describe('OrderService DELIVERY_FAILED', () => {
       emitter,
       connection,
       {} as any,
+      {} as any,
     );
   };
 
