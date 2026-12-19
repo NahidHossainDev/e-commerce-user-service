@@ -21,6 +21,12 @@ import {
 } from 'src/common/interface';
 import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
+import { allowOnlinePayments } from 'src/modules/order-service/order/order-policy.config';
+import {
+  Order,
+  OrderDocument,
+  OrderStatus,
+} from 'src/modules/order-service/order/schemas/order.schema';
 import { WalletBalanceType } from '../wallet/interface/wallet.interface';
 import { WalletService } from '../wallet/wallet.service';
 import { InitiatePaymentDto } from './dto/initiate-payment.dto';
@@ -44,9 +50,60 @@ import { generateTransactionId } from './utils/payment.utils';
 export class PaymentService {
   constructor(
     @InjectModel(Payment.name) private paymentModel: Model<PaymentDocument>,
+    @InjectModel(Order.name) private orderModel: Model<OrderDocument>,
     private readonly walletService: WalletService,
     private readonly eventEmitter: EventEmitter2,
   ) {}
+
+  /** Online payments are disabled at launch (COD only). */
+  private assertOnlinePaymentsEnabled(): void {
+    if (!allowOnlinePayments()) {
+      throw new BadRequestException(
+        'Online payments are not available right now',
+      );
+    }
+  }
+
+  /**
+   * Public API entry (`POST /payments/initiate`). Unlike the internal
+   * checkout path, the order must already exist, belong to the caller, be
+   * unpaid, and the amount must equal what is still owed on it.
+   */
+  async initiatePaymentForUser(
+    userId: string,
+    dto: InitiatePaymentDto,
+  ): Promise<PaymentDocument> {
+    this.assertOnlinePaymentsEnabled();
+    if (dto.paymentMethod === PaymentMethod.COD) {
+      throw new BadRequestException(
+        'Cash on Delivery payments are created at checkout',
+      );
+    }
+
+    const order = await this.orderModel.findOne({
+      _id: new Types.ObjectId(dto.orderId),
+      userId: new Types.ObjectId(userId),
+    });
+    if (!order) throw new NotFoundException('Order not found');
+    if (
+      order.status === OrderStatus.CANCELLED ||
+      order.billingInfo.paymentStatus === PaymentStatus.PAID
+    ) {
+      throw new BadRequestException('Order cannot be paid');
+    }
+
+    const expected =
+      order.billingInfo.payableAmount -
+      (order.billingInfo.walletUsed || 0) -
+      (order.billingInfo.cashbackUsed || 0);
+    if (Math.abs(dto.amount - expected) >= 0.01) {
+      throw new BadRequestException(
+        'Payment amount does not match the order amount',
+      );
+    }
+
+    return this.initiatePayment({ ...dto, userId });
+  }
 
   async initiatePayment(
     dto: InitiatePaymentDto,
@@ -195,6 +252,7 @@ export class PaymentService {
     userId: string,
     opts: { success: boolean; gatewayTransactionId?: string; reason?: string },
   ): Promise<PaymentDocument> {
+    this.assertOnlinePaymentsEnabled();
     const payment = await this.paymentModel.findOne({
       transactionId,
       userId: new Types.ObjectId(userId),
@@ -275,8 +333,10 @@ export class PaymentService {
       validation.status === 'VALID' || validation.status === 'VALIDATED';
     const sameTransaction = validation.tran_id === transactionId;
     const sameAmount =
-      Math.abs(Number(validation.currency_amount ?? validation.amount) -
-        payment.amount) < 0.01;
+      Math.abs(
+        Number(validation.currency_amount ?? validation.amount) -
+          payment.amount,
+      ) < 0.01;
     const sameCurrency =
       !validation.currency_type ||
       String(validation.currency_type).toUpperCase() ===
@@ -548,6 +608,7 @@ export class PaymentService {
       }
 
       // 5. Initiate External Payment for remaining balance (Online Payment)
+      this.assertOnlinePaymentsEnabled();
       const payment = await this.initiatePayment(
         {
           userId,

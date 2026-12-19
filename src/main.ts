@@ -5,9 +5,11 @@ import {
   ValidationPipe,
 } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import * as cookieParser from 'cookie-parser';
 import { writeFileSync } from 'fs';
+import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { config } from './config';
 import {
@@ -42,9 +44,19 @@ function setupSwagger(app: INestApplication) {
 }
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
   const logger = new Logger('Startup');
+  // Behind one reverse proxy (Cloud Run): take the client IP from the last
+  // X-Forwarded-For hop so req.ip is the real client, not the proxy.
+  app.set('trust proxy', 1);
   app.use(cookieParser());
+  // Security headers. CSP is off: this is a JSON API and Swagger UI needs inline scripts.
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+    }),
+  );
 
   app.enableCors({
     origin:

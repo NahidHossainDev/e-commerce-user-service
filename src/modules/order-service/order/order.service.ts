@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
@@ -51,6 +52,11 @@ import {
 } from './dto/order.dto';
 import { OrderQueryOptions } from './dto/order.query-options.dto';
 import {
+  allowOnlinePayments,
+  assertOrderAmountsAllowed,
+  assertPaymentMethodAllowed,
+} from './order-policy.config';
+import {
   orderFilterableFields,
   orderSearchableFields,
 } from './order.constants';
@@ -86,6 +92,8 @@ const ORDER_STATUS_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus[]>> = {
 
 @Injectable()
 export class OrderService {
+  private readonly logger = new Logger(OrderService.name);
+
   constructor(
     @InjectModel(Order.name) private orderModel: Model<OrderDocument>,
     private readonly cartService: CartService,
@@ -137,10 +145,23 @@ export class OrderService {
       });
     }
 
+    const paymentMethod =
+      payload.paymentIntent?.method ||
+      (payload.paymentIntent as any)?.paymentMethod ||
+      PaymentMethod.COD;
+    assertPaymentMethodAllowed(paymentMethod);
+    const online = allowOnlinePayments();
+
     const billingInfo = await this.calculateBilling(
       cart,
       coupon,
       addressResult.address?.city,
+    );
+    assertOrderAmountsAllowed(
+      Math.max(0, (cart.totalAmount || 0) - (cart.totalDiscount || 0)),
+      billingInfo.couponDiscount,
+      billingInfo.payableAmount,
+      paymentMethod,
     );
 
     const session = await this.connection.startSession();
@@ -181,10 +202,7 @@ export class OrderService {
         status: OrderStatus.PENDING,
         billingInfo: {
           ...billingInfo,
-          paymentMethod:
-            payload.paymentIntent?.method ||
-            (payload.paymentIntent as any)?.paymentMethod ||
-            PaymentMethod.COD,
+          paymentMethod,
         },
         placedAt: new Date(),
         note: payload.note,
@@ -219,12 +237,12 @@ export class OrderService {
           userId,
           totalAmount: billingInfo.payableAmount,
           paymentIntent: {
-            method:
-              payload.paymentIntent?.method ||
-              (payload.paymentIntent as any)?.paymentMethod ||
-              PaymentMethod.COD,
-            useWallet: payload.paymentIntent?.useWallet,
-            useCashback: payload.paymentIntent?.useCashback,
+            method: paymentMethod,
+            // Wallet/cashback only make sense alongside online payments.
+            useWallet: online ? payload.paymentIntent?.useWallet : undefined,
+            useCashback: online
+              ? payload.paymentIntent?.useCashback
+              : undefined,
           },
           session: session as any,
         }),
@@ -651,13 +669,28 @@ export class OrderService {
       throw new NotFoundException('Order not found');
     }
 
-    if (order.status === OrderStatus.CANCELLED) {
-      throw new BadRequestException('Cannot retry payment for a cancelled order');
+    assertPaymentMethodAllowed(dto.paymentMethod);
+
+    // Only an order that has not been confirmed yet may change payment method.
+    // Without this, a CONFIRMED/SHIPPED/DELIVERED order could be reset to PENDING.
+    if (order.status !== OrderStatus.PENDING) {
+      throw new BadRequestException(
+        `Cannot change payment for an order that is ${order.status}`,
+      );
     }
 
     if (order.billingInfo.paymentStatus === PaymentStatus.PAID) {
       throw new BadRequestException('Order is already paid');
     }
+
+    // Same limits as checkout, using the amounts stored on the order.
+    const bi = order.billingInfo;
+    assertOrderAmountsAllowed(
+      Math.max(0, (bi.totalAmount || 0) - (bi.discount || 0)),
+      bi.couponDiscount || 0,
+      bi.payableAmount,
+      dto.paymentMethod,
+    );
 
     order.billingInfo.paymentMethod = dto.paymentMethod;
     order.billingInfo.paymentAttempt =
@@ -848,6 +881,20 @@ export class OrderService {
       : await this.orderModel.findOne({ orderId: event.orderId });
 
     if (!order) return;
+
+    const expectedAmount =
+      order.billingInfo.payableAmount -
+      (order.billingInfo.walletUsed || 0) -
+      (order.billingInfo.cashbackUsed || 0);
+    if (
+      typeof event.amount === 'number' &&
+      Math.abs(event.amount - expectedAmount) >= 0.01
+    ) {
+      this.logger.warn(
+        `Ignoring payment ${event.transactionId} for order ${order.orderId}: amount ${event.amount} != expected ${expectedAmount}`,
+      );
+      return;
+    }
 
     if (order.status === OrderStatus.CANCELLED) {
       // Paid after the customer cancelled (e.g. simulator page left open):

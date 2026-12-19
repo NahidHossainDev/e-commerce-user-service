@@ -25,12 +25,7 @@ export class PaymentController {
   @UseGuards(JwtAuthGuard)
   @ApiOperation({ summary: 'Initiate a payment' })
   initiate(@CurrentUser() user: IAuthUser, @Body() dto: InitiatePaymentDto) {
-    if (dto.userId !== user.id) {
-      // Ideally specific logic or check if necessary, though typical initiate implies for self.
-      // For now, override userId with authenticated user to enforce security
-      dto.userId = user.id;
-    }
-    return this.paymentService.initiatePayment(dto);
+    return this.paymentService.initiatePaymentForUser(user.id, dto);
   }
 
   @Post('sslcommerz/callback')

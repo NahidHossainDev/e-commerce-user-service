@@ -1,0 +1,143 @@
+// uuid ships ESM only, which jest does not transform here.
+jest.mock('uuid', () => ({ v7: () => 'uuid', validate: () => true }));
+
+import { BadRequestException } from '@nestjs/common';
+import {
+  OrderStatus,
+  PaymentMethod,
+  PaymentStatus,
+} from 'src/common/interface';
+import { PaymentCompletedEvent } from 'src/modules/payment-service/payment/payment.events';
+import { OrderService } from './order.service';
+
+const OID = '64b000000000000000000001';
+const UID = '64b000000000000000000002';
+
+const makeOrder = (over: Record<string, any> = {}) => ({
+  _id: OID,
+  orderId: 'ORD-1',
+  userId: { toString: () => UID },
+  status: OrderStatus.PENDING,
+  billingInfo: {
+    totalAmount: 4000,
+    discount: 0,
+    couponDiscount: 0,
+    payableAmount: 4000,
+    walletUsed: 0,
+    cashbackUsed: 0,
+    paymentStatus: PaymentStatus.PENDING,
+    paymentMethod: PaymentMethod.BKASH,
+    paymentAttempt: 0,
+  },
+  set: jest.fn(),
+  save: jest.fn().mockImplementation(function (this: any) {
+    return Promise.resolve({ ...this, toObject: () => ({}) });
+  }),
+  ...over,
+});
+
+describe('OrderService payments', () => {
+  const original = process.env.ALLOW_ONLINE_PAYMENTS;
+  let order: any;
+  let service: OrderService;
+  const emitter: any = { emitAsync: jest.fn(), emit: jest.fn() };
+
+  beforeEach(() => {
+    delete process.env.ALLOW_ONLINE_PAYMENTS;
+    order = makeOrder();
+    const model: any = {
+      findOne: jest.fn().mockImplementation(() => Promise.resolve(order)),
+      findById: jest.fn().mockImplementation(() => Promise.resolve(order)),
+    };
+    service = new OrderService(
+      model,
+      {} as any,
+      {} as any,
+      {} as any,
+      emitter,
+      {} as any,
+      {} as any,
+    );
+  });
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.ALLOW_ONLINE_PAYMENTS;
+    else process.env.ALLOW_ONLINE_PAYMENTS = original;
+  });
+
+  describe('retryPayment', () => {
+    it.each([
+      OrderStatus.CONFIRMED,
+      OrderStatus.SHIPPED,
+      OrderStatus.DELIVERED,
+      OrderStatus.CANCELLED,
+    ])('rejects %s orders (B60)', async (status) => {
+      order.status = status;
+      await expect(
+        service.retryPayment(UID, OID, { paymentMethod: PaymentMethod.COD }),
+      ).rejects.toThrow(BadRequestException);
+      expect(order.save).not.toHaveBeenCalled();
+    });
+
+    it('re-checks the COD cap using stored billing', async () => {
+      order.billingInfo.payableAmount = 5001;
+      await expect(
+        service.retryPayment(UID, OID, { paymentMethod: PaymentMethod.COD }),
+      ).rejects.toThrow(/cannot exceed/);
+      expect(order.save).not.toHaveBeenCalled();
+    });
+
+    it('re-checks the minimum subtotal', async () => {
+      order.billingInfo.totalAmount = 150;
+      order.billingInfo.discount = 100;
+      await expect(
+        service.retryPayment(UID, OID, { paymentMethod: PaymentMethod.COD }),
+      ).rejects.toThrow(/Minimum order amount/);
+    });
+
+    it('switches a PENDING order within limits to COD', async () => {
+      await service.retryPayment(UID, OID, {
+        paymentMethod: PaymentMethod.COD,
+      });
+      expect(order.billingInfo.paymentMethod).toBe(PaymentMethod.COD);
+      expect(order.save).toHaveBeenCalled();
+    });
+
+    it('rejects online methods while online payments are off', async () => {
+      await expect(
+        service.retryPayment(UID, OID, { paymentMethod: PaymentMethod.BKASH }),
+      ).rejects.toThrow(BadRequestException);
+    });
+  });
+
+  describe('handlePaymentCompleted', () => {
+    const event = (amount: number) =>
+      new PaymentCompletedEvent(
+        'p1',
+        'TXN1',
+        OID,
+        UID,
+        amount,
+        'BKASH',
+        new Date(),
+      );
+
+    it('ignores an event whose amount does not match', async () => {
+      await service.handlePaymentCompleted(event(0));
+      expect(order.save).not.toHaveBeenCalled();
+      expect(order.status).toBe(OrderStatus.PENDING);
+    });
+
+    it('marks the order paid and confirmed when the amount matches', async () => {
+      await service.handlePaymentCompleted(event(4000));
+      expect(order.billingInfo.paymentStatus).toBe(PaymentStatus.PAID);
+      expect(order.status).toBe(OrderStatus.CONFIRMED);
+    });
+
+    it('accounts for wallet/cashback already used', async () => {
+      order.billingInfo.walletUsed = 1000;
+      await service.handlePaymentCompleted(event(3000));
+      expect(order.billingInfo.paymentStatus).toBe(PaymentStatus.PAID);
+    });
+  });
+});
