@@ -308,4 +308,12 @@ describe('OrderService DELIVERY_FAILED', () => {
       expect(couponService.decrementUsage).not.toHaveBeenCalled();
     });
   });
+
+  it('a coupon restore error after commit does not fail the request', async () => {
+    build(OrderStatus.SHIPPED);
+    couponService.decrementUsage.mockRejectedValue(new Error('coupon down'));
+    const result = await fail();
+    expect(result.status).toBe(OrderStatus.DELIVERY_FAILED);
+    expect(session.commitTransaction).toHaveBeenCalled();
+  });
 });

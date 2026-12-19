@@ -187,6 +187,7 @@ describe('NotificationListener', () => {
           recipientId: 'user-123',
           category: NotificationCategory.ORDER_DELIVERY_FAILED,
           title: 'Delivery Failed',
+          message: expect.stringContaining('Reason: Customer refused'),
         }),
       );
     });

@@ -925,11 +925,18 @@ export class OrderService {
     }, restore);
 
     if (order.billingInfo?.appliedCouponId) {
-      await this.couponService.decrementUsage(
-        order.billingInfo.appliedCouponId.toString(),
-        order.userId.toString(),
-        (order._id as Types.ObjectId).toString(),
-      );
+      try {
+        await this.couponService.decrementUsage(
+          order.billingInfo.appliedCouponId.toString(),
+          order.userId.toString(),
+          (order._id as Types.ObjectId).toString(),
+        );
+      } catch (error) {
+        // The delivery failure is already committed; do not turn it into a 500.
+        this.logger.warn(
+          `Coupon usage restore failed for order ${order.orderId}: ${(error as Error)?.message}`,
+        );
+      }
     }
     return refunded;
   }
