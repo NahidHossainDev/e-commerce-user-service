@@ -4,6 +4,7 @@ import {
   Get,
   Param,
   Patch,
+  Post,
   Query,
   UseGuards,
 } from '@nestjs/common';
@@ -13,11 +14,14 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
+import { CurrentUser } from 'src/common/decorators';
+import { UserDocument } from 'src/modules/user-service/user/user.schema';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { UserRole } from 'src/common/interface';
 import {
+  AddOrderNoteDto,
   UpdateCourierDto,
   UpdateOrderStatusDto,
   UpdatePaymentStatusDto,
@@ -67,6 +71,21 @@ export class AdminOrderController {
   @ApiOperation({ summary: 'Update order status' })
   updateStatus(@Param('id') id: string, @Body() dto: UpdateOrderStatusDto) {
     return this.orderService.updateStatus(id, dto);
+  }
+
+  @Post(':id/notes')
+  @ApiOperation({
+    summary: 'Add an internal note (admin only, never shown to customers)',
+  })
+  addNote(
+    @Param('id') id: string,
+    @Body() dto: AddOrderNoteDto,
+    @CurrentUser() user: UserDocument,
+  ) {
+    return this.orderService.addAdminNote(id, dto, {
+      id: user._id.toString(),
+      role: user.primaryRole,
+    });
   }
 
   @Patch(':id/courier')

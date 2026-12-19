@@ -56,6 +56,7 @@ import {
 } from '../../../common/events/order.events';
 import { DiscountType } from '../coupon/schemas/coupon.schema';
 import {
+  AddOrderNoteDto,
   ApplyCouponDto,
   CancelOrderDto,
   CheckoutDto,
@@ -83,6 +84,12 @@ import {
   PaymentMethod,
   PaymentStatus,
 } from './schemas/order.schema';
+
+/** Who performed an admin/customer action (ids only, no personal data). */
+export interface OrderActor {
+  id: string;
+  role: string;
+}
 
 /** Statuses in which an admin may still set or fix courier details. */
 const COURIER_EDITABLE_STATUSES: OrderStatus[] = [
@@ -588,6 +595,33 @@ export class OrderService {
     return order;
   }
 
+  /** Admin: append an internal note. Returns the admin view of the order. */
+  async addAdminNote(
+    id: string,
+    dto: AddOrderNoteDto,
+    actor: OrderActor,
+  ): Promise<OrderDocument> {
+    const note = dto.note?.trim();
+    if (!note) throw new BadRequestException('Note cannot be empty');
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException('Order not found');
+    }
+    const res = await this.orderModel.updateOne(
+      { _id: new Types.ObjectId(id) },
+      {
+        $push: {
+          adminNotes: {
+            note,
+            byUserId: new Types.ObjectId(actor.id),
+            createdAt: new Date(),
+          },
+        },
+      },
+    );
+    if (!res.matchedCount) throw new NotFoundException('Order not found');
+    return this.findOneForAdmin(id);
+  }
+
   private async findOrderOrThrow(id: string): Promise<OrderDocument> {
     if (!Types.ObjectId.isValid(id)) {
       throw new NotFoundException('Order not found');
@@ -770,6 +804,7 @@ export class OrderService {
   async findOneForAdmin(id: string): Promise<OrderDocument> {
     const order = await this.orderModel
       .findById(id)
+      .select('+adminNotes')
       .populate('addressId')
       .populate('userId', ADMIN_ORDER_USER_SELECT);
     if (!order) throw new NotFoundException('Order not found');

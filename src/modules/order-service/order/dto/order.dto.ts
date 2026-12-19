@@ -206,3 +206,13 @@ export class RetryPaymentDto {
   @IsEnum(PaymentMethod)
   paymentMethod: PaymentMethod;
 }
+
+/** POST /admin/orders/:id/notes */
+export class AddOrderNoteDto {
+  @ApiProperty({ maxLength: 500, description: 'Internal note (admin only)' })
+  @Transform(trim)
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(500)
+  note: string;
+}
