@@ -192,6 +192,29 @@ describe('NotificationListener', () => {
       );
     });
 
+    it('mentions the wallet credit on delivery failed and cancelled', async () => {
+      for (const status of [
+        OrderStatus.DELIVERY_FAILED,
+        OrderStatus.CANCELLED,
+      ]) {
+        notificationService.send.mockClear();
+        await listener.handleOrderStatusUpdatedEvent({
+          orderId: 'ORD-1001',
+          userId: 'user-123',
+          status,
+          reason: 'x',
+          refundedToWallet: 1250,
+        });
+        expect(notificationService.send).toHaveBeenCalledWith(
+          expect.objectContaining({
+            message: expect.stringContaining(
+              '৳1,250 has been added to your wallet.',
+            ),
+          }),
+        );
+      }
+    });
+
     it('should fetch order recipient if userId is not in event', async () => {
       orderModel.findOne.mockReturnValue({
         lean: jest.fn().mockResolvedValue({ userId: 'user-fetched' }),

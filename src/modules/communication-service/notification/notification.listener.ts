@@ -41,6 +41,12 @@ function shippingDetails(event: {
   return parts.length ? ` ${parts.join(' ')}` : '';
 }
 
+/** Tells the customer when money was returned to their wallet. */
+const walletNote = (amount?: number): string =>
+  amount && amount > 0
+    ? ` ৳${amount.toLocaleString('en-US', { maximumFractionDigits: 2 })} has been added to your wallet.`
+    : '';
+
 @Injectable()
 export class NotificationListener {
   private readonly logger = new Logger(NotificationListener.name);
@@ -89,6 +95,7 @@ export class NotificationListener {
     userId?: string;
     status: OrderStatus;
     reason?: string;
+    refundedToWallet?: number;
     courierName?: string;
     trackingNumber?: string;
     trackingUrl?: string;
@@ -139,13 +146,13 @@ export class NotificationListener {
         case OrderStatus.CANCELLED:
           category = NotificationCategory.ORDER_CANCELLED;
           title = 'Order Cancelled';
-          message = `Your order #${event.orderId} has been cancelled.${event.reason ? ` Reason: ${event.reason}` : ''}`;
+          message = `Your order #${event.orderId} has been cancelled.${event.reason ? ` Reason: ${event.reason}` : ''}${walletNote(event.refundedToWallet)}`;
           break;
 
         case OrderStatus.DELIVERY_FAILED:
           category = NotificationCategory.ORDER_DELIVERY_FAILED;
           title = 'Delivery Failed';
-          message = `We could not deliver your order #${event.orderId}.${event.reason ? ` Reason: ${event.reason}` : ''} The items have been returned to stock.`;
+          message = `We could not deliver your order #${event.orderId}.${event.reason ? ` Reason: ${event.reason}` : ''} The items have been returned to stock.${walletNote(event.refundedToWallet)}`;
           break;
 
         default:
