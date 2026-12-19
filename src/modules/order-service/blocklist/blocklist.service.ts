@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -11,7 +12,11 @@ import { IPaginatedResponse } from 'src/common/interface';
 import type { UserDocument } from 'src/modules/user-service/user/user.schema';
 import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
-import { normalizeAddress, normalizePhone } from './blocklist.normalize';
+import {
+  isValidBdMobile,
+  normalizeAddress,
+  normalizePhone,
+} from './blocklist.normalize';
 import { BlocklistQueryOptions, CreateBlocklistDto } from './dto/blocklist.dto';
 import {
   Blocklist,
@@ -32,14 +37,32 @@ export class BlocklistService {
   constructor(
     @InjectModel(Blocklist.name)
     private readonly blocklistModel: Model<BlocklistDocument>,
-    // string token keeps this file free of the env-dependent user.schema import
+    // String token (not User.name) so this file does not import user.schema,
+    // which pulls in src/config.ts and throws at import without env vars in unit tests.
     @InjectModel('User') private readonly userModel: Model<UserDocument>,
   ) {}
 
-  private toKey(type: BlocklistType, value: string): string {
-    return type === BlocklistType.PHONE
-      ? normalizePhone(value)
-      : normalizeAddress({ street: value });
+  private toKey(dto: CreateBlocklistDto): { value: string; display: string } {
+    if (dto.type === BlocklistType.PHONE) {
+      const value = normalizePhone(dto.value);
+      if (!isValidBdMobile(value)) {
+        throw new BadRequestException(
+          'Enter a valid Bangladesh mobile number (01[3-9]XXXXXXXX)',
+        );
+      }
+      return { value, display: dto.value.trim() };
+    }
+    const parts = {
+      street: dto.value,
+      city: dto.city,
+      postalCode: dto.postalCode,
+    };
+    const value = normalizeAddress(parts);
+    if (!value) throw new BadRequestException('Address cannot be empty');
+    const display = [dto.value, dto.city, dto.postalCode]
+      .filter((p) => p && p.trim())
+      .join(', ');
+    return { value, display };
   }
 
   /** Builds the Mongo filter from an explicit whitelist (never spreads the DTO). */
@@ -77,8 +100,7 @@ export class BlocklistService {
     dto: CreateBlocklistDto,
     adminId: string,
   ): Promise<BlocklistDocument> {
-    const value = this.toKey(dto.type, dto.value);
-    if (!value) throw new ConflictException('Value cannot be empty');
+    const { value, display } = this.toKey(dto);
     const createdBy = new Types.ObjectId(adminId);
 
     const existing = await this.blocklistModel.findOne({
@@ -91,14 +113,14 @@ export class BlocklistService {
       }
       existing.isActive = true;
       existing.reason = dto.reason;
-      existing.displayValue = dto.value;
+      existing.displayValue = display;
       existing.createdBy = createdBy;
       return existing.save();
     }
     return this.blocklistModel.create({
       type: dto.type,
       value,
-      displayValue: dto.value,
+      displayValue: display,
       reason: dto.reason,
       isActive: true,
       createdBy,

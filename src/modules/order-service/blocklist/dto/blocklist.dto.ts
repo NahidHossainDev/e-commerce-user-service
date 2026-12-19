@@ -2,6 +2,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -17,12 +18,27 @@ export class CreateBlocklistDto {
 
   @ApiProperty({
     description:
-      'PHONE: the phone number (any Bangladesh format). ADDRESS: the full address text (street, city, postal code).',
+      'PHONE: a Bangladesh mobile number (any format). ADDRESS: the street line (add city / postalCode as separate fields).',
   })
   @IsString()
   @IsNotEmpty()
   @MaxLength(300)
   value: string;
+
+  @ApiPropertyOptional({
+    description:
+      'ADDRESS only: city. Include it (and postalCode) when the checkout address has them so the key matches; `value` is then the street.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  city?: string;
+
+  @ApiPropertyOptional({ description: 'ADDRESS only: postal code' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  postalCode?: string;
 
   @ApiProperty({ description: 'Internal reason (never shown to customers)' })
   @IsString()
@@ -39,6 +55,7 @@ export class BlocklistQueryOptions extends QueryOptions {
 
   @ApiPropertyOptional({ enum: ['true', 'false'] })
   @IsOptional()
+  @IsIn(['true', 'false'])
   @Transform(({ value }) =>
     value === true ? 'true' : value === false ? 'false' : value,
   )

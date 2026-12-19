@@ -1,30 +1,37 @@
-/** Normalisation helpers for blocklist keys. Pure functions. */
+import { toAsciiDigits } from 'src/utils/helpers/phone';
+
+export { normalizePhone, isValidBdMobile } from 'src/utils/helpers/phone';
+
+const ABBREVIATIONS: Record<string, string> = {
+  rd: 'road',
+  st: 'street',
+  ave: 'avenue',
+  apt: 'apartment',
+};
 
 /**
- * Digits-only phone key. Bangladesh mobile formats (+8801712345678,
- * 8801712345678, 01712345678, 1712345678) all become 01712345678.
- * Anything that cannot be normalised keeps its digits only.
+ * Address key from (street, city, postalCode). Used for BOTH blocklist entries
+ * and checkout lookups so they always match. NFC, lowercase, any digit script
+ * to ASCII, punctuation collapsed (Bangla vowel signs kept), common
+ * abbreviations expanded.
  */
-export function normalizePhone(input?: string | null): string {
-  let digits = String(input ?? '').replace(/\D/g, '');
-  if (digits.startsWith('00880')) digits = digits.slice(4);
-  if (digits.startsWith('880') && digits.length === 13)
-    digits = digits.slice(2);
-  if (digits.length === 10 && digits.startsWith('1')) digits = `0${digits}`;
-  return digits;
-}
-
-/** Lowercase, punctuation/whitespace collapsed key of street + city (+ postal code). */
 export function normalizeAddress(parts: {
   street?: string | null;
   city?: string | null;
   postalCode?: string | null;
 }): string {
-  return [parts.street, parts.city, parts.postalCode]
-    .filter((p) => p !== undefined && p !== null && String(p).trim() !== '')
-    .map((p) => String(p))
-    .join(' ')
+  return toAsciiDigits(
+    [parts.street, parts.city, parts.postalCode]
+      .filter((p) => p !== undefined && p !== null && String(p).trim() !== '')
+      .map((p) => String(p))
+      .join(' ')
+      .normalize('NFC'),
+  )
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .trim()
+    .split(' ')
+    .map((t) => ABBREVIATIONS[t] ?? t)
+    .join(' ')
     .trim();
 }

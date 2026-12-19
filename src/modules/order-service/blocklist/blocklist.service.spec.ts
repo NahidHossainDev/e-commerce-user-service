@@ -1,4 +1,8 @@
-import { ConflictException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { BlocklistService } from './blocklist.service';
 import { BlocklistType } from './schemas/blocklist.schema';
 
@@ -107,6 +111,49 @@ describe('BlocklistService admin', () => {
   });
 });
 
+describe('BlocklistService create validation / address key', () => {
+  it('400 on empty or invalid values', async () => {
+    const { service, model } = setup();
+    model.findOne.mockResolvedValue(null);
+    for (const dto of [
+      { type: BlocklistType.PHONE, value: '   ', reason: 'x' },
+      { type: BlocklistType.PHONE, value: '12345', reason: 'x' },
+      { type: BlocklistType.ADDRESS, value: ' ,, ', reason: 'x' },
+    ]) {
+      await expect(service.create(dto as any, ADMIN)).rejects.toBeInstanceOf(
+        BadRequestException,
+      );
+    }
+  });
+
+  it('address entry key equals the checkout key', async () => {
+    const { service, model } = setup();
+    model.findOne.mockResolvedValue(null);
+    await service.create(
+      {
+        type: BlocklistType.ADDRESS,
+        value: 'House 1, Rd 5',
+        city: 'Dhaka',
+        postalCode: '১২০৫',
+        reason: 'x',
+      },
+      ADMIN,
+    );
+    const key = model.create.mock.calls[0][0].value;
+    model.exists.mockResolvedValue(null);
+    await service.isBlocked({
+      userId: 'u',
+      street: 'house 1 road 5',
+      city: 'DHAKA',
+      postalCode: '1205',
+    });
+    expect(model.exists.mock.calls[0][0].$or).toContainEqual({
+      type: 'ADDRESS',
+      value: key,
+    });
+  });
+});
+
 describe('BlocklistService.isBlocked', () => {
   const addr = {
     userId: 'u1',
@@ -118,6 +165,15 @@ describe('BlocklistService.isBlocked', () => {
   it('is false when nothing matches', async () => {
     const { service } = setup('01900000000');
     expect(await service.isBlocked(addr)).toBe(false);
+  });
+
+  it('matches a phone saved in an evasive format', async () => {
+    const { service, model } = setup();
+    await service.isBlocked({ ...addr, phone: '+৮৮০ 1712-345678 ext 9' });
+    expect(model.exists.mock.calls[0][0].$or[0]).toEqual({
+      type: 'PHONE',
+      value: { $in: ['01712345678'] },
+    });
   });
 
   it('queries shipping phone, user phone and address key (active only)', async () => {

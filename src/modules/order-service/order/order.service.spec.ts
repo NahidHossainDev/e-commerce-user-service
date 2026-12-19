@@ -201,6 +201,26 @@ describe('OrderService.checkout blocklist', () => {
     expect(connection.startSession).not.toHaveBeenCalled();
   });
 
+  it('passes an evasive-format address phone through to the blocklist', async () => {
+    const { service, blocklist } = build(true);
+    (service as any).eventEmitter.emitAsync.mockResolvedValue([
+      {
+        isValid: true,
+        address: {
+          phoneNumber: '+88001712345678x12',
+          street: 'S',
+          city: 'Dhaka',
+        },
+      },
+    ]);
+    await expect(
+      service.checkout(UID, { addressId: OID } as any),
+    ).rejects.toThrow(NEUTRAL);
+    expect(blocklist.isBlocked).toHaveBeenCalledWith(
+      expect.objectContaining({ phone: '+88001712345678x12' }),
+    );
+  });
+
   it('continues past the check when not blocked', async () => {
     const { service } = build(false);
     await expect(
