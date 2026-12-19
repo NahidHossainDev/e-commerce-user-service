@@ -1731,6 +1731,9 @@ export class OrderService {
 
     if (!order) return;
 
+    // Duplicate / late event for an order that is already paid.
+    if (order.billingInfo.paymentStatus === PaymentStatus.PAID) return;
+
     const expectedAmount =
       order.billingInfo.payableAmount -
       (order.billingInfo.walletUsed || 0) -

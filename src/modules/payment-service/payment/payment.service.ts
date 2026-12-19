@@ -80,6 +80,10 @@ export class PaymentService {
       );
     }
 
+    if (!Types.ObjectId.isValid(dto.orderId)) {
+      throw new BadRequestException('Invalid order ID');
+    }
+
     const order = await this.orderModel.findOne({
       _id: new Types.ObjectId(dto.orderId),
       userId: new Types.ObjectId(userId),
