@@ -64,7 +64,7 @@ describe('OrderService.bulkUpdateStatus', () => {
     const { service } = buildOrderService();
     const spy = jest
       .spyOn(service, 'updateStatus')
-      .mockImplementation(async (id: string) => {
+      .mockImplementation((id: string) => {
         if (id === b) {
           throw new BadRequestException(
             'Cannot change order status from DELIVERED to PACKED',
@@ -72,7 +72,7 @@ describe('OrderService.bulkUpdateStatus', () => {
         }
         if (id === c) throw new NotFoundException('Order not found');
         if (id === d) throw new Error('mongo exploded: secret-host');
-        return {} as any;
+        return Promise.resolve({} as any);
       });
 
     const res = await service.bulkUpdateStatus(
@@ -119,7 +119,7 @@ describe('OrderService.bulkUpdateStatus', () => {
       [bad]: make(OrderStatus.DELIVERED),
     };
     const { service } = buildOrderService({
-      model: { findById: jest.fn(async (id: string) => docs[id]) },
+      model: { findById: jest.fn((id: string) => Promise.resolve(docs[id])) },
     });
     const res = await service.bulkUpdateStatus(
       { orderIds: [bad, ok], status: OrderStatus.PACKED },

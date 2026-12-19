@@ -73,7 +73,7 @@ describe('adminNotes never reach customers', () => {
   const Model = model('OrderNotesLeakCheck', OrderSchema);
 
   it('is excluded from queries by default (select: false)', () => {
-    expect((OrderSchema.path('adminNotes') as any).options.select).toBe(false);
+    expect(OrderSchema.path('adminNotes').options.select).toBe(false);
   });
 
   it('is stripped from JSON serialisation of an order document', () => {
