@@ -36,7 +36,7 @@ import { CouponDocument } from 'src/modules/order-service/coupon/schemas/coupon.
 import { User, UserDocument } from 'src/modules/user-service/user/user.schema';
 import {
   ADMIN_ORDER_USER_SELECT,
-  normalizePhone,
+  phoneMatchKey,
   withCustomerSummary,
 } from './order-customer.util';
 import {
@@ -753,7 +753,7 @@ export class OrderService {
 
     const phones = new Set<string>();
     for (const p of [...(agg?.phones ?? []), user?.phoneNumber]) {
-      const n = normalizePhone(p);
+      const n = phoneMatchKey(p);
       if (n) phones.add(n);
     }
 

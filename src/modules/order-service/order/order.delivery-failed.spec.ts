@@ -68,6 +68,7 @@ describe('OrderService DELIVERY_FAILED', () => {
       connection,
       {} as any,
       {} as any,
+      {} as any,
     );
   };
 

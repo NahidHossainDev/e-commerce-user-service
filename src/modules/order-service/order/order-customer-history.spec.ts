@@ -4,7 +4,7 @@ import { BadRequestException } from '@nestjs/common';
 import { AdminOrderController } from './controller/admin-order.controller';
 import {
   ADMIN_ORDER_USER_SELECT,
-  normalizePhone,
+  phoneMatchKey,
   withCustomerSummary,
 } from './order-customer.util';
 import { OrderService } from './order.service';
@@ -52,10 +52,21 @@ describe('admin order customer summary', () => {
   });
 
   it('normalises phones to last 11 digits', () => {
-    expect(normalizePhone('+880 1711-111111')).toBe('01711111111');
-    expect(normalizePhone('123')).toBeNull();
+    expect(phoneMatchKey('+880 1711-111111')).toBe('01711111111');
+    expect(phoneMatchKey('+৮৮০১৭১১১১১১১১')).toBe('01711111111');
+    expect(phoneMatchKey('123')).toBeNull();
   });
 });
+
+// Throws if customer history ever touches the blocklist (swapped ctor slots).
+const blocklistMustNotBeUsed: any = new Proxy(
+  {},
+  {
+    get: (_t, prop) => {
+      throw new Error(`blocklist must not be used: ${String(prop)}`);
+    },
+  },
+);
 
 describe('OrderService admin views', () => {
   const build = (orderModel: any, userModel: any = {}) =>
@@ -68,6 +79,7 @@ describe('OrderService admin views', () => {
       {} as any,
       {} as any,
       userModel,
+      blocklistMustNotBeUsed,
     );
 
   it('findOneForAdmin populates userId with the safe select only', async () => {

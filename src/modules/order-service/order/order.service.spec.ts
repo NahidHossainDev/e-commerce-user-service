@@ -58,6 +58,7 @@ describe('OrderService payments', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     );
   });
 
@@ -143,6 +144,19 @@ describe('OrderService payments', () => {
   });
 });
 
+const strictStub = (name: string): any =>
+  new Proxy(
+    {},
+    {
+      get: (_t, prop) => {
+        throw new Error(
+          `${name} must not be used (swapped constructor slot): ${String(prop)}`,
+        );
+      },
+    },
+  );
+const userModelMustNotBeUsed = strictStub('userModel');
+
 describe('OrderService.checkout blocklist', () => {
   const NEUTRAL = 'We could not place this order. Please contact support.';
   const build = (blocked: boolean) => {
@@ -174,6 +188,7 @@ describe('OrderService.checkout blocklist', () => {
       emitter,
       connection,
       {} as any,
+      userModelMustNotBeUsed,
       blocklist,
     );
     // stop right after the blocklist check when allowed
