@@ -24,6 +24,7 @@ import {
   MessageResponseDto,
   SanitizedUserDto,
 } from './dto/auth-response.dto';
+import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import {
   ForgotPasswordDto,
@@ -129,7 +130,7 @@ export class AuthController {
   @ApiOperation({
     summary: 'Rotate JWT tokens using a valid refresh token',
     description:
-      'Pass `refreshToken` in the request body **or** as an `httpOnly` cookie.',
+      'Pass `refreshToken` in the JSON request body. Cookies are NOT read, so a browser script cannot mint tokens via the ambient httpOnly cookie.',
   })
   @ApiWrappedResponse({
     status: 200,
@@ -137,13 +138,9 @@ export class AuthController {
     type: AuthTokensResponseDto,
   })
   async refresh(
-    @Body('refreshToken') refreshTokenFromReq: string,
-    @Request() req: { cookies?: { refreshToken?: string } },
-    @Res({ passthrough: true }) _res: Response,
+    @Body() dto: RefreshTokenDto,
   ): Promise<AuthTokensResponseDto> {
-    const refreshToken = (refreshTokenFromReq ||
-      req.cookies?.refreshToken) as string;
-    return await this.authService.refreshTokens(refreshToken);
+    return await this.authService.refreshTokens(dto.refreshToken);
   }
 
   // ---------------------------------------------------------------------------
