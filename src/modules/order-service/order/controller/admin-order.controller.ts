@@ -16,12 +16,15 @@ import {
 } from '@nestjs/swagger';
 import { CurrentUser } from 'src/common/decorators';
 import { UserDocument } from 'src/modules/user-service/user/user.schema';
+import { Throttle } from '@nestjs/throttler';
 import { Roles } from 'src/common/decorators/roles.decorator';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { UserRole } from 'src/common/interface';
 import {
   AddOrderNoteDto,
+  BulkOrderStatusDto,
+  BulkOrderStatusResultDto,
   UpdateCourierDto,
   UpdateOrderStatusDto,
   UpdatePaymentStatusDto,
@@ -88,6 +91,20 @@ export class AdminOrderController {
     @CurrentUser() user: UserDocument,
   ) {
     return this.orderService.updateStatus(id, dto, toActor(user));
+  }
+
+  @Post('bulk-status')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({
+    summary:
+      'Apply CONFIRMED / PACKED / SHIPPED / CANCELLED to up to 50 orders; per-order result, one failure never aborts the rest',
+  })
+  @ApiOkResponse({ type: [BulkOrderStatusResultDto] })
+  bulkStatus(
+    @Body() dto: BulkOrderStatusDto,
+    @CurrentUser() user: UserDocument,
+  ) {
+    return this.orderService.bulkUpdateStatus(dto, toActor(user));
   }
 
   @Post(':id/notes')

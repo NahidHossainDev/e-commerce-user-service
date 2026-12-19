@@ -1,9 +1,13 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  ArrayUnique,
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsMongoId,
   IsNotEmpty,
   IsOptional,
@@ -215,4 +219,44 @@ export class AddOrderNoteDto {
   @IsNotEmpty()
   @MaxLength(500)
   note: string;
+}
+
+/** The only statuses an admin may apply to many orders at once. */
+export const BULK_ORDER_STATUSES = [
+  OrderStatus.CONFIRMED,
+  OrderStatus.PACKED,
+  OrderStatus.SHIPPED,
+  OrderStatus.CANCELLED,
+] as const;
+
+/** POST /admin/orders/bulk-status */
+export class BulkOrderStatusDto {
+  @ApiProperty({
+    type: [String],
+    maxItems: 50,
+    description: 'Unique order _ids (1-50)',
+  })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @ArrayUnique()
+  @IsMongoId({ each: true })
+  orderIds: string[];
+
+  @ApiProperty({ enum: BULK_ORDER_STATUSES })
+  @IsIn(BULK_ORDER_STATUSES)
+  status: OrderStatus;
+
+  @ApiProperty({ required: false, maxLength: 500 })
+  @IsOptional()
+  @Transform(trim)
+  @IsString()
+  @MaxLength(500)
+  reason?: string;
+}
+
+export class BulkOrderStatusResultDto {
+  @ApiProperty() orderId: string;
+  @ApiProperty() ok: boolean;
+  @ApiProperty({ required: false }) error?: string;
 }

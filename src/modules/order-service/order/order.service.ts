@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   Logger,
   NotFoundException,
@@ -58,6 +59,8 @@ import { DiscountType } from '../coupon/schemas/coupon.schema';
 import {
   AddOrderNoteDto,
   ApplyCouponDto,
+  BulkOrderStatusDto,
+  BulkOrderStatusResultDto,
   CancelOrderDto,
   CheckoutDto,
   RetryPaymentDto,
@@ -711,6 +714,41 @@ export class OrderService {
       );
     });
     return this.findOneForAdmin(id);
+  }
+
+  /**
+   * Admin: apply one status to many orders. Each order goes through the same
+   * `updateStatus` (transition map, transaction, audit, events); a failure is
+   * reported for that order only and never stops the batch.
+   */
+  async bulkUpdateStatus(
+    dto: BulkOrderStatusDto,
+    actor: OrderActor,
+  ): Promise<BulkOrderStatusResultDto[]> {
+    const results: BulkOrderStatusResultDto[] = [];
+    for (const orderId of dto.orderIds) {
+      try {
+        await this.updateStatus(
+          orderId,
+          { status: dto.status, reason: dto.reason },
+          actor,
+        );
+        results.push({ orderId, ok: true });
+      } catch (error) {
+        if (!(error instanceof HttpException)) {
+          this.logger.error(`Bulk status failed for order ${orderId}`, error);
+        }
+        results.push({
+          orderId,
+          ok: false,
+          error:
+            error instanceof HttpException
+              ? error.message
+              : 'Unexpected error while updating this order',
+        });
+      }
+    }
+    return results;
   }
 
   /** Admin: audit trail, newest first. */
