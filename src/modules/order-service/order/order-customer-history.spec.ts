@@ -81,6 +81,7 @@ describe('OrderService admin views', () => {
       userModel,
       blocklistMustNotBeUsed,
       {} as any,
+      {} as any,
     );
 
   it('findOneForAdmin populates userId with the safe select only', async () => {
@@ -175,6 +176,33 @@ describe('OrderService admin views', () => {
         firstOrderAt: first,
         lastOrderAt: last,
         sharedPhoneAccounts: [{ userId: OTHER, name: 'Karim', orderCount: 3 }],
+      });
+      // first pipeline: match -> project (slim) -> group
+      const [match, project, group] = aggregate.mock.calls[0][0];
+      expect(match.$match.userId.toString()).toBe(UID);
+      expect(project.$project).toEqual({
+        status: 1,
+        createdAt: 1,
+        'billingInfo.payableAmount': 1,
+        'shippingAddress.phoneNumber': 1,
+      });
+      const g = group.$group;
+      const bucket = (k: string) => g[k].$sum.$cond[0].$in[1];
+      expect(bucket('active')).toEqual([
+        'PENDING',
+        'CONFIRMED',
+        'PACKED',
+        'SHIPPED',
+        'RETURN_REQUESTED',
+      ]);
+      expect(bucket('delivered')).toEqual(['DELIVERED']);
+      expect(bucket('deliveryFailed')).toEqual(['DELIVERY_FAILED']);
+      expect(bucket('returned')).toEqual(['RETURNED']);
+      expect(bucket('cancelled')).toEqual(['CANCELLED']);
+      expect(bucket('refunded')).toEqual(['REFUNDED']);
+      // spend counts delivered orders only
+      expect(g.totalSpent.$sum.$cond[0]).toEqual({
+        $eq: ['$status', 'DELIVERED'],
       });
       const phoneStage = aggregate.mock.calls[1][0].find(
         (s: any) => s.$match?._phone,

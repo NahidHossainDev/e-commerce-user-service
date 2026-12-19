@@ -60,6 +60,7 @@ describe('OrderService payments', () => {
       {} as any,
       {} as any,
       {} as any,
+      {} as any,
     );
   });
 
@@ -137,6 +138,14 @@ describe('OrderService payments', () => {
       expect(order.status).toBe(OrderStatus.CONFIRMED);
     });
 
+    it('skips an order that is already PAID (duplicate event)', async () => {
+      order.billingInfo.paymentStatus = PaymentStatus.PAID;
+      order.billingInfo.paymentTransactionId = 'TXN0';
+      await service.handlePaymentCompleted(event(4000));
+      expect(order.save).not.toHaveBeenCalled();
+      expect(order.billingInfo.paymentTransactionId).toBe('TXN0');
+    });
+
     it('accounts for wallet/cashback already used', async () => {
       order.billingInfo.walletUsed = 1000;
       await service.handlePaymentCompleted(event(3000));
@@ -191,6 +200,7 @@ describe('OrderService.checkout blocklist', () => {
       {} as any,
       userModelMustNotBeUsed,
       blocklist,
+      {} as any,
       {} as any,
     );
     // stop right after the blocklist check when allowed

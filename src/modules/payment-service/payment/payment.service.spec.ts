@@ -89,6 +89,13 @@ describe('PaymentService COD-only guard', () => {
       expect(orderModel.findOne.mock.calls[0][0].userId.toString()).toBe(OTHER);
     });
 
+    it('rejects a malformed order id with 400 before querying', async () => {
+      await expect(
+        service.initiatePaymentForUser(UID, { ...dto(), orderId: 'nope' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(orderModel.findOne).not.toHaveBeenCalled();
+    });
+
     it('rejects an already paid order', async () => {
       order.billingInfo.paymentStatus = PaymentStatus.PAID;
       await expect(service.initiatePaymentForUser(UID, dto())).rejects.toThrow(

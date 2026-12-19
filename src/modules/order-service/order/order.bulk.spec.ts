@@ -105,8 +105,8 @@ describe('OrderService.bulkUpdateStatus', () => {
 
   it('applies the real transition map (no duplicate) per order', async () => {
     const [ok, bad] = ids(2);
-    const make = (status: OrderStatus) => ({
-      _id: 'x',
+    const make = (status: OrderStatus, _id: string) => ({
+      _id,
       orderId: 'O',
       userId: { toString: () => 'u' },
       status,
@@ -115,8 +115,8 @@ describe('OrderService.bulkUpdateStatus', () => {
       save: jest.fn().mockResolvedValue(undefined),
     });
     const docs: any = {
-      [ok]: make(OrderStatus.CONFIRMED),
-      [bad]: make(OrderStatus.DELIVERED),
+      [ok]: make(OrderStatus.CONFIRMED, ok),
+      [bad]: make(OrderStatus.DELIVERED, bad),
     };
     const { service } = buildOrderService({
       model: { findById: jest.fn((id: string) => Promise.resolve(docs[id])) },

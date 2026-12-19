@@ -2,6 +2,13 @@ import { OrderService } from './order.service';
 
 export const ACTOR = { id: '64b0000000000000000000aa', role: 'ADMIN' };
 
+/** Refund model stub: no refund documents exist. */
+export const noRefunds = () => ({
+  exists: jest.fn().mockReturnValue({
+    session: jest.fn().mockResolvedValue(null),
+  }),
+});
+
 /** Shared builder for OrderService unit specs (positional constructor). */
 export function buildOrderService(
   overrides: {
@@ -10,6 +17,7 @@ export function buildOrderService(
     connection?: any;
     couponService?: any;
     audit?: any;
+    refundModel?: any;
   } = {},
 ) {
   const session = {
@@ -43,6 +51,7 @@ export function buildOrderService(
     {} as any,
     {} as any,
     audit,
+    overrides.refundModel ?? noRefunds(),
   );
   return { service, model, emitter, connection, session, audit };
 }
