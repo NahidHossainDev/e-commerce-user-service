@@ -142,3 +142,69 @@ describe('OrderService payments', () => {
     });
   });
 });
+
+describe('OrderService.checkout blocklist', () => {
+  const NEUTRAL = 'We could not place this order. Please contact support.';
+  const build = (blocked: boolean) => {
+    const cart = { items: [{ isSelected: true, isOutOfStock: false }] };
+    const cartService: any = {
+      getCartDocument: jest.fn().mockResolvedValue(cart),
+    };
+    const emitter: any = {
+      emitAsync: jest.fn().mockResolvedValue([
+        {
+          isValid: true,
+          address: {
+            phoneNumber: '01712345678',
+            street: 'S',
+            city: 'Dhaka',
+            postalCode: '1',
+          },
+        },
+      ]),
+      emit: jest.fn(),
+    };
+    const connection: any = { startSession: jest.fn() };
+    const blocklist: any = { isBlocked: jest.fn().mockResolvedValue(blocked) };
+    const service = new OrderService(
+      {} as any,
+      cartService,
+      {} as any,
+      {} as any,
+      emitter,
+      connection,
+      {} as any,
+      blocklist,
+    );
+    // stop right after the blocklist check when allowed
+    (service as any).calculateBilling = jest
+      .fn()
+      .mockRejectedValue(new Error('PASSED'));
+    return { service, blocklist, connection };
+  };
+
+  it('rejects with the neutral message before any transaction', async () => {
+    const { service, connection, blocklist } = build(true);
+    await expect(
+      service.checkout(UID, { addressId: OID } as any),
+    ).rejects.toThrow(NEUTRAL);
+    await expect(
+      service.checkout(UID, { addressId: OID } as any),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(blocklist.isBlocked).toHaveBeenCalledWith({
+      userId: UID,
+      phone: '01712345678',
+      street: 'S',
+      city: 'Dhaka',
+      postalCode: '1',
+    });
+    expect(connection.startSession).not.toHaveBeenCalled();
+  });
+
+  it('continues past the check when not blocked', async () => {
+    const { service } = build(false);
+    await expect(
+      service.checkout(UID, { addressId: OID } as any),
+    ).rejects.toThrow('PASSED');
+  });
+});

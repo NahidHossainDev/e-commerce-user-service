@@ -8,7 +8,8 @@
 export function normalizePhone(input?: string | null): string {
   let digits = String(input ?? '').replace(/\D/g, '');
   if (digits.startsWith('00880')) digits = digits.slice(4);
-  if (digits.startsWith('880') && digits.length === 13) digits = digits.slice(2);
+  if (digits.startsWith('880') && digits.length === 13)
+    digits = digits.slice(2);
   if (digits.length === 10 && digits.startsWith('1')) digits = `0${digits}`;
   return digits;
 }

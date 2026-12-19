@@ -39,7 +39,9 @@ export class BlocklistQueryOptions extends QueryOptions {
 
   @ApiPropertyOptional({ enum: ['true', 'false'] })
   @IsOptional()
-  @Transform(({ value }) => (value === true ? 'true' : value === false ? 'false' : value))
+  @Transform(({ value }) =>
+    value === true ? 'true' : value === false ? 'false' : value,
+  )
   isActive?: 'true' | 'false';
 
   @ApiPropertyOptional({ description: 'Search in value / displayValue' })

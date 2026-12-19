@@ -8,7 +8,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { FilterQuery, Model, Types } from 'mongoose';
 import { paginateOptions } from 'src/common/constants';
 import { IPaginatedResponse } from 'src/common/interface';
-import { User, UserDocument } from 'src/modules/user-service/user/user.schema';
+import type { UserDocument } from 'src/modules/user-service/user/user.schema';
 import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
 import { getPaginatedData } from 'src/utils/mongodb/getPaginatedData';
 import { normalizeAddress, normalizePhone } from './blocklist.normalize';
@@ -32,7 +32,8 @@ export class BlocklistService {
   constructor(
     @InjectModel(Blocklist.name)
     private readonly blocklistModel: Model<BlocklistDocument>,
-    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    // string token keeps this file free of the env-dependent user.schema import
+    @InjectModel('User') private readonly userModel: Model<UserDocument>,
   ) {}
 
   private toKey(type: BlocklistType, value: string): string {
