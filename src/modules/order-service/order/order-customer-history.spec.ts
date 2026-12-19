@@ -80,6 +80,7 @@ describe('OrderService admin views', () => {
       {} as any,
       userModel,
       blocklistMustNotBeUsed,
+      {} as any,
     );
 
   it('findOneForAdmin populates userId with the safe select only', async () => {
@@ -89,10 +90,13 @@ describe('OrderService admin views', () => {
         userId: { _id: UID, profile: { fullName: 'R' }, email: 'e' },
       }),
     };
-    const q: any = { populate };
+    const select = jest.fn();
+    const q: any = { populate, select };
+    select.mockReturnValue(q);
     populate.mockReturnValueOnce(q).mockResolvedValueOnce(doc);
     const svc = build({ findById: jest.fn().mockReturnValue(q) });
     const res: any = await svc.findOneForAdmin('x');
+    expect(select).toHaveBeenCalledWith('+adminNotes');
     expect(populate).toHaveBeenNthCalledWith(1, 'addressId');
     expect(populate).toHaveBeenNthCalledWith(
       2,

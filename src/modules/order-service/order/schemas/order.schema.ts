@@ -89,6 +89,19 @@ export class OrderShippingAddress {
   @Prop() country?: string;
 }
 
+/** Internal staff note. Never part of a customer-facing response. */
+@Schema({ _id: false })
+export class OrderAdminNote {
+  @Prop({ required: true, trim: true, maxlength: 500 })
+  note: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
+  byUserId: Types.ObjectId;
+
+  @Prop({ required: true, default: Date.now })
+  createdAt: Date;
+}
+
 @Schema({ timestamps: true, collection: 'orders' })
 export class Order {
   @Prop({ required: true, unique: true })
@@ -153,7 +166,39 @@ export class Order {
 
   @Prop({ required: false })
   note?: string;
+
+  /** Courier handling the shipment (set by admins while shipping). */
+  @Prop({ trim: true })
+  courierName?: string;
+
+  @Prop({ trim: true })
+  trackingNumber?: string;
+
+  @Prop({ trim: true })
+  trackingUrl?: string;
+
+  /**
+   * Internal notes: `select: false` keeps them out of every query unless an
+   * admin path asks with `+adminNotes`; no default so a freshly created order
+   * does not carry an empty array either. The toJSON transform below is a
+   * second safety net for customer serialisation.
+   */
+  @Prop({ type: [OrderAdminNote], select: false, default: undefined })
+  adminNotes?: OrderAdminNote[];
 }
 
 export const OrderSchema = SchemaFactory.createForClass(Order);
 OrderSchema.index({ createdAt: -1 });
+// COD report: per-day lookups by outcome date. Partial: most orders have none.
+for (const field of ['deliveredAt', 'deliveryFailedAt', 'cancelledAt']) {
+  OrderSchema.index(
+    { [field]: 1 },
+    { partialFilterExpression: { [field]: { $exists: true } } },
+  );
+}
+OrderSchema.set('toJSON', {
+  transform: (_doc, ret) => {
+    delete (ret as { adminNotes?: unknown }).adminNotes;
+    return ret;
+  },
+});
