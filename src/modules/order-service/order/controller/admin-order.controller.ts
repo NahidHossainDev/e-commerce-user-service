@@ -18,6 +18,7 @@ import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { RolesGuard } from 'src/common/guards/roles.guard';
 import { UserRole } from 'src/common/interface';
 import {
+  UpdateCourierDto,
   UpdateOrderStatusDto,
   UpdatePaymentStatusDto,
   UpdateShippingAddressDto,
@@ -66,6 +67,15 @@ export class AdminOrderController {
   @ApiOperation({ summary: 'Update order status' })
   updateStatus(@Param('id') id: string, @Body() dto: UpdateOrderStatusDto) {
     return this.orderService.updateStatus(id, dto);
+  }
+
+  @Patch(':id/courier')
+  @ApiOperation({
+    summary:
+      'Set courier name / tracking number / tracking URL (CONFIRMED, PACKED or SHIPPED only)',
+  })
+  updateCourier(@Param('id') id: string, @Body() dto: UpdateCourierDto) {
+    return this.orderService.updateCourier(id, dto);
   }
 
   @Patch('shipping-address/:id')

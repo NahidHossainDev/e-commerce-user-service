@@ -28,6 +28,19 @@ import {
 } from './interfaces/notification.interface';
 import { NotificationService } from './notification.service';
 
+/** " Courier: X. Tracking no: Y. Track: URL" for whatever is present. */
+function shippingDetails(event: {
+  courierName?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+}): string {
+  const parts: string[] = [];
+  if (event.courierName) parts.push(`Courier: ${event.courierName}.`);
+  if (event.trackingNumber) parts.push(`Tracking no: ${event.trackingNumber}.`);
+  if (event.trackingUrl) parts.push(`Track: ${event.trackingUrl}`);
+  return parts.length ? ` ${parts.join(' ')}` : '';
+}
+
 @Injectable()
 export class NotificationListener {
   private readonly logger = new Logger(NotificationListener.name);
@@ -76,6 +89,9 @@ export class NotificationListener {
     userId?: string;
     status: OrderStatus;
     reason?: string;
+    courierName?: string;
+    trackingNumber?: string;
+    trackingUrl?: string;
   }) {
     this.logger.log(
       `Handling order status updated event for order: ${event.orderId} -> ${event.status}`,
@@ -111,7 +127,7 @@ export class NotificationListener {
         case OrderStatus.SHIPPED:
           category = NotificationCategory.ORDER_SHIPPED;
           title = 'Order Shipped / Out for Delivery';
-          message = `Great news! Your order #${event.orderId} has been shipped and is on its way to you.`;
+          message = `Great news! Your order #${event.orderId} has been shipped and is on its way to you.${shippingDetails(event)}`;
           break;
 
         case OrderStatus.DELIVERED:

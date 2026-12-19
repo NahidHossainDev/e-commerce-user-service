@@ -60,6 +60,7 @@ import {
   CancelOrderDto,
   CheckoutDto,
   RetryPaymentDto,
+  UpdateCourierDto,
   UpdateOrderStatusDto,
   UpdateShippingAddressDto,
   UpdatePaymentStatusDto,
@@ -82,6 +83,30 @@ import {
   PaymentMethod,
   PaymentStatus,
 } from './schemas/order.schema';
+
+/** Statuses in which an admin may still set or fix courier details. */
+const COURIER_EDITABLE_STATUSES: OrderStatus[] = [
+  OrderStatus.CONFIRMED,
+  OrderStatus.PACKED,
+  OrderStatus.SHIPPED,
+];
+
+/** Explicit whitelist of the courier fields copied from a DTO. */
+const COURIER_FIELDS = [
+  'courierName',
+  'trackingNumber',
+  'trackingUrl',
+] as const;
+
+function pickCourier(
+  dto: Partial<Record<(typeof COURIER_FIELDS)[number], string>>,
+): Partial<Record<(typeof COURIER_FIELDS)[number], string>> {
+  const out: Partial<Record<(typeof COURIER_FIELDS)[number], string>> = {};
+  for (const key of COURIER_FIELDS) {
+    if (typeof dto[key] === 'string') out[key] = dto[key];
+  }
+  return out;
+}
 
 /** Allowed admin/customer order status changes. */
 const ORDER_STATUS_TRANSITIONS: Partial<Record<OrderStatus, OrderStatus[]>> = {
@@ -422,6 +447,13 @@ export class OrderService {
       );
     }
 
+    const courier = pickCourier(dto);
+    if (Object.keys(courier).length && dto.status !== OrderStatus.SHIPPED) {
+      throw new BadRequestException(
+        'Courier details can only be set when moving the order to SHIPPED',
+      );
+    }
+
     const failureReason = dto.reason?.trim();
     if (dto.status === OrderStatus.DELIVERY_FAILED && !failureReason) {
       throw new BadRequestException(
@@ -489,6 +521,7 @@ export class OrderService {
           break;
         case OrderStatus.SHIPPED:
           order.shippedAt = now;
+          Object.assign(order, courier);
           break;
         case OrderStatus.DELIVERED:
           order.deliveredAt = now;
@@ -510,6 +543,13 @@ export class OrderService {
           ? order.deliveryFailureReason
           : order.cancellationReason,
       refundedToWallet,
+      ...(order.status === OrderStatus.SHIPPED
+        ? {
+            courierName: order.courierName,
+            trackingNumber: order.trackingNumber,
+            trackingUrl: order.trackingUrl,
+          }
+        : {}),
     });
 
     if (firstDelivery) {
@@ -523,6 +563,37 @@ export class OrderService {
       void this.eventEmitter.emit(OrderEvents.ORDER_DELIVERED, delivered);
     }
 
+    return order;
+  }
+
+  /** Admin: set or correct courier/tracking while CONFIRMED/PACKED/SHIPPED. */
+  async updateCourier(
+    id: string,
+    dto: UpdateCourierDto,
+  ): Promise<OrderDocument> {
+    const courier = pickCourier(dto);
+    if (!Object.keys(courier).length) {
+      throw new BadRequestException(
+        'Provide at least one of courierName, trackingNumber, trackingUrl',
+      );
+    }
+    const order = await this.findOrderOrThrow(id);
+    if (!COURIER_EDITABLE_STATUSES.includes(order.status)) {
+      throw new BadRequestException(
+        `Courier details cannot be changed when the order is ${order.status}`,
+      );
+    }
+    Object.assign(order, courier);
+    await order.save();
+    return order;
+  }
+
+  private async findOrderOrThrow(id: string): Promise<OrderDocument> {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new NotFoundException('Order not found');
+    }
+    const order = await this.orderModel.findById(id);
+    if (!order) throw new NotFoundException('Order not found');
     return order;
   }
 

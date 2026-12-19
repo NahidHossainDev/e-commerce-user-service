@@ -127,6 +127,21 @@ describe('NotificationListener', () => {
       );
     });
 
+    it('includes courier details in the shipped notification when present', async () => {
+      await listener.handleOrderStatusUpdatedEvent({
+        orderId: 'ORD-1001',
+        userId: 'user-123',
+        status: OrderStatus.SHIPPED,
+        courierName: 'Pathao',
+        trackingNumber: 'T-1',
+        trackingUrl: 'https://t.example.com/1',
+      });
+      const arg = notificationService.send.mock.calls.at(-1)[0];
+      expect(arg.message).toContain('Courier: Pathao.');
+      expect(arg.message).toContain('Tracking no: T-1.');
+      expect(arg.message).toContain('Track: https://t.example.com/1');
+    });
+
     it('should create order delivered notification', async () => {
       await listener.handleOrderStatusUpdatedEvent({
         orderId: 'ORD-1001',

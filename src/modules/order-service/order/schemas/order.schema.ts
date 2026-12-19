@@ -153,6 +153,16 @@ export class Order {
 
   @Prop({ required: false })
   note?: string;
+
+  /** Courier handling the shipment (set by admins while shipping). */
+  @Prop({ trim: true })
+  courierName?: string;
+
+  @Prop({ trim: true })
+  trackingNumber?: string;
+
+  @Prop({ trim: true })
+  trackingUrl?: string;
 }
 
 export const OrderSchema = SchemaFactory.createForClass(Order);
