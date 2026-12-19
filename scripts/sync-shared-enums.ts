@@ -66,6 +66,7 @@ const SHARED_ENUMS: Array<[string, string]> = [
   ['src/modules/payment-service/wallet/interface/wallet.interface.ts', 'WalletTransactionType'],
   ['src/modules/payment-service/wallet/interface/wallet.interface.ts', 'WalletTransactionSource'],
   ['src/common/constants/currency.constants.ts', 'AppCurrency'],
+  ['src/modules/order-service/blocklist/schemas/blocklist.schema.ts', 'BlocklistType'],
 ];
 
 const TARGETS = [

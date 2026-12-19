@@ -25,6 +25,10 @@ import {
   UserEvents,
 } from 'src/common/events/user.events';
 import { IPaginatedResponse } from 'src/common/interface';
+import {
+  BLOCKED_ORDER_MESSAGE,
+  BlocklistService,
+} from 'src/modules/order-service/blocklist/blocklist.service';
 import { CartService } from 'src/modules/order-service/cart/cart.service';
 import { CartDocument } from 'src/modules/order-service/cart/schemas/cart.schema';
 import { CouponService } from 'src/modules/order-service/coupon/coupon.service';
@@ -32,7 +36,7 @@ import { CouponDocument } from 'src/modules/order-service/coupon/schemas/coupon.
 import { User, UserDocument } from 'src/modules/user-service/user/user.schema';
 import {
   ADMIN_ORDER_USER_SELECT,
-  normalizePhone,
+  phoneMatchKey,
   withCustomerSummary,
 } from './order-customer.util';
 import {
@@ -118,6 +122,7 @@ export class OrderService {
     @InjectConnection() private readonly connection: Connection,
     private readonly walletService: WalletService,
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
+    private readonly blocklistService: BlocklistService,
   ) {}
 
   async checkout(userId: string, payload: CheckoutDto): Promise<OrderDocument> {
@@ -167,6 +172,16 @@ export class OrderService {
       PaymentMethod.COD;
     assertPaymentMethodAllowed(paymentMethod);
     const online = allowOnlinePayments();
+
+    // Fake-order defence: neutral message, never reveal what matched.
+    const blocked = await this.blocklistService.isBlocked({
+      userId,
+      phone: addressResult.address?.phoneNumber,
+      street: addressResult.address?.street,
+      city: addressResult.address?.city,
+      postalCode: addressResult.address?.postalCode,
+    });
+    if (blocked) throw new BadRequestException(BLOCKED_ORDER_MESSAGE);
 
     const billingInfo = await this.calculateBilling(
       cart,
@@ -738,7 +753,7 @@ export class OrderService {
 
     const phones = new Set<string>();
     for (const p of [...(agg?.phones ?? []), user?.phoneNumber]) {
-      const n = normalizePhone(p);
+      const n = phoneMatchKey(p);
       if (n) phones.add(n);
     }
 

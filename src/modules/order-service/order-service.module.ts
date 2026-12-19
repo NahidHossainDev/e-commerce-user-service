@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { BlocklistModule } from './blocklist/blocklist.module';
 import { CartModule } from './cart/cart.module';
 import { CouponModule } from './coupon/coupon.module';
 import { DeliveryConfigModule } from './delivery/delivery-config.module';
@@ -9,6 +10,7 @@ import { RefundModule } from './refund/refund.module';
 @Module({
   imports: [
     OrderModule,
+    BlocklistModule,
     CartModule,
     CouponModule,
     RefundModule,
@@ -17,6 +19,7 @@ import { RefundModule } from './refund/refund.module';
   ],
   exports: [
     OrderModule,
+    BlocklistModule,
     CartModule,
     CouponModule,
     RefundModule,

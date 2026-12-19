@@ -1,3 +1,5 @@
+import { normalizePhone } from 'src/utils/helpers/phone';
+
 /** Only these user fields are ever loaded for the admin order views. */
 export const ADMIN_ORDER_USER_SELECT =
   'profile.fullName email phoneNumber accountStatus';
@@ -41,8 +43,13 @@ export function withCustomerSummary<T>(order: T): T {
   return plain;
 }
 
-/** Last 11 digits of a phone number, or null when too short to be meaningful. */
-export function normalizePhone(raw?: string | null): string | null {
-  const digits = (raw ?? '').replace(/\D/g, '');
-  return digits.length >= 10 ? digits.slice(-11) : null;
+/**
+ * Phone key for shared-phone matching: the shared canonical form
+ * (01XXXXXXXXX), or null when too short to be meaningful. The Mongo stage that
+ * compares stored phones keeps the last 11 ASCII digits, which equals this key
+ * for every standard Bangladesh format.
+ */
+export function phoneMatchKey(raw?: string | null): string | null {
+  const n = normalizePhone(raw);
+  return n.length >= 10 ? n.slice(-11) : null;
 }
