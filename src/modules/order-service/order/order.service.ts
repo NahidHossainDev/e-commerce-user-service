@@ -1096,24 +1096,40 @@ export class OrderService {
     }
     const uid = new Types.ObjectId(userId);
     const S = OrderStatus;
-    // DELIVERY_FAILED may not exist on the enum yet, so use the literal.
-    const DELIVERY_FAILED = 'DELIVERY_FAILED';
     const count = (statuses: string[]) => ({
       $sum: { $cond: [{ $in: ['$status', statuses] }, 1, 0] },
     });
 
     const [agg] = await this.orderModel.aggregate([
       { $match: { userId: uid } },
+      // Keep only what the grouping needs (orders carry items, addresses...).
+      {
+        $project: {
+          status: 1,
+          createdAt: 1,
+          'billingInfo.payableAmount': 1,
+          'shippingAddress.phoneNumber': 1,
+        },
+      },
       {
         $group: {
           _id: null,
           total: { $sum: 1 },
           delivered: count([S.DELIVERED]),
-          deliveryFailed: count([DELIVERY_FAILED]),
+          deliveryFailed: count([S.DELIVERY_FAILED]),
           cancelled: count([S.CANCELLED]),
           returned: count([S.RETURNED]),
           refunded: count([S.REFUNDED]),
-          active: count([S.PENDING, S.CONFIRMED, S.PACKED, S.SHIPPED]),
+          // RETURN_REQUESTED counts as active: the order is still open (an
+          // admin may reject the return and it goes back to DELIVERED), so it
+          // is neither delivered nor returned yet.
+          active: count([
+            S.PENDING,
+            S.CONFIRMED,
+            S.PACKED,
+            S.SHIPPED,
+            S.RETURN_REQUESTED,
+          ]),
           totalSpent: {
             $sum: {
               $cond: [
