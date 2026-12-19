@@ -547,7 +547,7 @@ export class CouponService {
       filterQuery,
       populate: [
         { path: 'couponId', select: 'code name discountType discountValue' },
-        { path: 'userId', select: 'fullName email phone' },
+        { path: 'userId', select: 'profile.fullName email phoneNumber' },
         { path: 'orderId', select: 'orderId status' },
       ],
     });

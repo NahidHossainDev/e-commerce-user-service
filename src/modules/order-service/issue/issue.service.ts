@@ -123,7 +123,7 @@ export class IssueService {
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
-        .populate('orderId', 'orderId status placedAt deliveredAt totalAmount items')
+        .populate('orderId', 'orderId status placedAt deliveredAt billingInfo.totalAmount billingInfo.payableAmount items')
         .exec(),
       this.issueModel.countDocuments(filter),
     ]);
@@ -178,9 +178,9 @@ export class IssueService {
         .sort(sortObj)
         .skip(skip)
         .limit(limit)
-        .populate('userId', 'fullName email phoneNumber avatar')
-        .populate('orderId', 'orderId status placedAt deliveredAt totalAmount')
-        .populate('resolvedBy', 'fullName email')
+        .populate('userId', 'profile.fullName profile.imageUrl email phoneNumber')
+        .populate('orderId', 'orderId status placedAt deliveredAt billingInfo.totalAmount billingInfo.payableAmount')
+        .populate('resolvedBy', 'profile.fullName email')
         .exec(),
       this.issueModel.countDocuments(filter),
     ]);
@@ -206,9 +206,9 @@ export class IssueService {
 
     const issue = await this.issueModel
       .findOne(query)
-      .populate('userId', 'fullName email phoneNumber avatar')
-      .populate('orderId', 'orderId status placedAt deliveredAt totalAmount items shippingAddress')
-      .populate('resolvedBy', 'fullName email')
+      .populate('userId', 'profile.fullName profile.imageUrl email phoneNumber')
+      .populate('orderId', 'orderId status placedAt deliveredAt billingInfo.totalAmount billingInfo.payableAmount items shippingAddress')
+      .populate('resolvedBy', 'profile.fullName email')
       .exec();
 
     if (!issue) {

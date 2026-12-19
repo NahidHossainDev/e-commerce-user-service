@@ -346,7 +346,7 @@ export class NotificationService {
       filterQuery,
       populate: {
         path: 'recipient',
-        select: 'fullName email phone primaryRole',
+        select: 'profile.fullName email phoneNumber primaryRole',
       },
     });
   }
