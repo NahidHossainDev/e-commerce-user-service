@@ -200,7 +200,7 @@ describe('OrderService DELIVERY_FAILED', () => {
         },
         ACTOR,
       ),
-    ).rejects.toThrow('boom');
+    ).rejects.toThrow('Could not complete the update');
     expect(session.abortTransaction).toHaveBeenCalled();
     expect(couponService.decrementUsage).not.toHaveBeenCalled();
   });

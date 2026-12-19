@@ -2,8 +2,10 @@ import {
   BadRequestException,
   HttpException,
   Injectable,
+  InternalServerErrorException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -176,22 +178,87 @@ export class OrderService {
     private readonly audit: OrderAuditService,
   ) {}
 
-  /** Runs `fn` in one Mongo transaction (commit on success, abort on error). */
+  /**
+   * Runs `fn` in one Mongo transaction. `fn` must be re-runnable: on a
+   * TransientTransactionError the whole body runs once more (`restore` puts
+   * in-memory state back first), and an UnknownTransactionCommitResult retries
+   * the commit once. Anything else is logged and surfaced as a generic error so
+   * raw Mongo messages never reach clients; HttpExceptions pass through.
+   */
   private async inTransaction<T>(
     fn: (session: ClientSession) => Promise<T>,
+    restore?: () => void,
   ): Promise<T> {
-    const session = await this.connection.startSession();
-    session.startTransaction();
-    try {
-      const result = await fn(session);
-      await session.commitTransaction();
-      return result;
-    } catch (error) {
-      await session.abortTransaction();
-      throw error;
-    } finally {
-      await session.endSession();
+    const hasLabel = (e: any, label: string): boolean =>
+      !!(e?.errorLabels?.includes?.(label) || e?.hasErrorLabel?.(label));
+
+    for (let attempt = 1; ; attempt++) {
+      const session = await this.connection.startSession();
+      session.startTransaction();
+      try {
+        const result = await fn(session);
+        try {
+          await session.commitTransaction();
+        } catch (commitError) {
+          if (!hasLabel(commitError, 'UnknownTransactionCommitResult')) {
+            throw commitError;
+          }
+          await session.commitTransaction();
+        }
+        return result;
+      } catch (error) {
+        try {
+          await session.abortTransaction();
+        } catch (abortError) {
+          this.logger.warn(
+            `abortTransaction failed after error: ${(abortError as Error)?.message}`,
+          );
+        }
+        if (error instanceof HttpException) throw error;
+        const transient = hasLabel(error, 'TransientTransactionError');
+        if (transient && attempt < 2) {
+          this.logger.warn('Transient transaction error, retrying once');
+          restore?.();
+          continue;
+        }
+        this.logger.error('Order transaction failed', error as Error);
+        if (transient) {
+          throw new ServiceUnavailableException(
+            'The system is busy, please try again',
+          );
+        }
+        throw new InternalServerErrorException(
+          'Could not complete the update, please try again',
+        );
+      } finally {
+        await session.endSession();
+      }
     }
+  }
+
+  /** Captures the fields a transaction body mutates; call the result to undo. */
+  private snapshotOrderState(order: OrderDocument): () => void {
+    const b: any = order.billingInfo ?? {};
+    const saved = {
+      status: order.status,
+      confirmedAt: order.confirmedAt,
+      shippedAt: order.shippedAt,
+      deliveredAt: order.deliveredAt,
+      cancelledAt: order.cancelledAt,
+      cancellationReason: order.cancellationReason,
+      deliveryFailedAt: order.deliveryFailedAt,
+      deliveryFailureReason: order.deliveryFailureReason,
+      totalRefundedAmount: order.totalRefundedAmount,
+    };
+    const billing = {
+      paymentStatus: b.paymentStatus,
+      paymentFailureReason: b.paymentFailureReason,
+      paymentTransactionId: b.paymentTransactionId,
+    };
+    return () => {
+      Object.assign(order, saved);
+      if (order.billingInfo) Object.assign(order.billingInfo, billing);
+    };
   }
 
   async checkout(userId: string, payload: CheckoutDto): Promise<OrderDocument> {
@@ -541,6 +608,7 @@ export class OrderService {
       },
     };
 
+    const restore = this.snapshotOrderState(order);
     const now = new Date();
     let refundedToWallet = 0;
     // RETURN_REQUESTED → DELIVERED (return rejected) must not count twice.
@@ -548,11 +616,15 @@ export class OrderService {
       dto.status === OrderStatus.DELIVERED && !order.deliveredAt;
 
     if (dto.status === OrderStatus.DELIVERY_FAILED) {
-      await this.failDelivery(order, failureReason as string, now, auditEntry);
+      await this.failDelivery(
+        order,
+        failureReason as string,
+        now,
+        auditEntry,
+        restore,
+      );
     } else if (dto.status === OrderStatus.CANCELLED) {
-      const session = await this.connection.startSession();
-      session.startTransaction();
-      try {
+      refundedToWallet = await this.inTransaction(async (session) => {
         order.status = OrderStatus.CANCELLED;
         order.cancelledAt = now;
         order.cancellationReason = dto.reason || 'No reason provided';
@@ -572,20 +644,14 @@ export class OrderService {
           );
         }
 
-        refundedToWallet = await this.refundCancelledOrderToWallet(
+        const refunded = await this.refundCancelledOrderToWallet(
           order,
           session,
         );
-
         await order.save({ session });
         await this.audit.record(auditEntry, session);
-        await session.commitTransaction();
-      } catch (error) {
-        await session.abortTransaction();
-        throw error;
-      } finally {
-        await session.endSession();
-      }
+        return refunded;
+      }, restore);
 
       if (order.billingInfo?.appliedCouponId) {
         await this.couponService.decrementUsage(
@@ -615,7 +681,7 @@ export class OrderService {
         }
         await order.save({ session });
         await this.audit.record(auditEntry, session);
-      });
+      }, restore);
     }
 
     void this.eventEmitter.emit(OrderEvents.ORDER_STATUS_UPDATED, {
@@ -792,10 +858,9 @@ export class OrderService {
     reason: string,
     now: Date,
     auditEntry: OrderAuditEntry,
+    restore?: () => void,
   ): Promise<void> {
-    const session = await this.connection.startSession();
-    session.startTransaction();
-    try {
+    await this.inTransaction(async (session) => {
       order.status = OrderStatus.DELIVERY_FAILED;
       order.deliveryFailedAt = now;
       order.deliveryFailureReason = reason;
@@ -819,13 +884,7 @@ export class OrderService {
 
       await order.save({ session });
       await this.audit.record(auditEntry, session);
-      await session.commitTransaction();
-    } catch (error) {
-      await session.abortTransaction();
-      throw error;
-    } finally {
-      await session.endSession();
-    }
+    }, restore);
 
     if (order.billingInfo?.appliedCouponId) {
       await this.couponService.decrementUsage(
@@ -1166,35 +1225,54 @@ export class OrderService {
   async updatePaymentStatus(
     id: string,
     dto: UpdatePaymentStatusDto,
+    actor: OrderActor,
   ): Promise<OrderDocument> {
-    const order = await this.orderModel.findById(id);
-    if (!order) throw new NotFoundException('Order not found');
+    const order = await this.findOrderOrThrow(id);
+    const fromStatus = order.status;
+    const fromPayment = order.billingInfo.paymentStatus;
+    const restore = this.snapshotOrderState(order);
 
-    order.billingInfo.paymentStatus = dto.status;
-    if (dto.transactionId) {
-      order.billingInfo.paymentTransactionId = dto.transactionId;
-    }
-    if (dto.failureReason) {
-      order.billingInfo.paymentFailureReason = dto.failureReason;
-    }
+    await this.inTransaction(async (session) => {
+      order.billingInfo.paymentStatus = dto.status;
+      if (dto.transactionId) {
+        order.billingInfo.paymentTransactionId = dto.transactionId;
+      }
+      if (dto.failureReason) {
+        order.billingInfo.paymentFailureReason = dto.failureReason;
+      }
 
-    if (dto.status === PaymentStatus.PAID) {
-      // If payment is successful and order is PENDING, we might want to move it to CONFIRMED
-      if (order.status === OrderStatus.PENDING) {
+      // A successful payment confirms a PENDING order.
+      if (
+        dto.status === PaymentStatus.PAID &&
+        order.status === OrderStatus.PENDING
+      ) {
         order.status = OrderStatus.CONFIRMED;
         order.confirmedAt = new Date();
       }
-    }
 
-    const updatedOrder = await order.save();
+      await order.save({ session });
+      const statusChanged = order.status !== fromStatus;
+      await this.audit.record(
+        {
+          orderId: order._id as Types.ObjectId,
+          action: OrderAuditAction.PAYMENT_STATUS_UPDATED,
+          ...(statusChanged ? { fromStatus, toStatus: order.status } : {}),
+          actorId: actor.id,
+          actorRole: actor.role,
+          meta: { fromPaymentStatus: fromPayment, toPaymentStatus: dto.status },
+        },
+        session,
+      );
+    }, restore);
+
     void this.eventEmitter.emit(OrderEvents.ORDER_STATUS_UPDATED, {
-      orderId: updatedOrder.orderId,
-      userId: updatedOrder.userId?.toString(),
-      status: updatedOrder.status,
-      paymentStatus: updatedOrder.billingInfo.paymentStatus,
+      orderId: order.orderId,
+      userId: order.userId?.toString(),
+      status: order.status,
+      paymentStatus: order.billingInfo.paymentStatus,
     });
 
-    return updatedOrder;
+    return order;
   }
 
   async cancelOrder(

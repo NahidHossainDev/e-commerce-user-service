@@ -8,13 +8,16 @@ export enum OrderAuditAction {
   COURIER_UPDATED = 'COURIER_UPDATED',
   NOTE_ADDED = 'NOTE_ADDED',
   ADDRESS_UPDATED = 'ADDRESS_UPDATED',
+  PAYMENT_STATUS_UPDATED = 'PAYMENT_STATUS_UPDATED',
 }
 
 export type OrderAuditLogDocument = HydratedDocument<OrderAuditLog>;
 
 /**
- * Append-only trail of staff actions on an order. Holds ids and field names
- * only: no secrets, no addresses, phone numbers or note text.
+ * Append-only trail of actions on an order: staff actions plus a customer's
+ * own cancellation (actorRole CUSTOMER). Holds ids, enum values and field
+ * names; courier updates also store the courier name and tracking number.
+ * Never secrets, addresses, phone numbers, note text or free-text reasons.
  */
 @Schema({
   timestamps: { createdAt: true, updatedAt: false },

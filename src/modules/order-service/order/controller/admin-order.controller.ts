@@ -165,7 +165,8 @@ export class AdminOrderController {
   updatePaymentStatus(
     @Param('id') id: string,
     @Body() dto: UpdatePaymentStatusDto,
+    @CurrentUser() user: UserDocument,
   ) {
-    return this.orderService.updatePaymentStatus(id, dto);
+    return this.orderService.updatePaymentStatus(id, dto, toActor(user));
   }
 }

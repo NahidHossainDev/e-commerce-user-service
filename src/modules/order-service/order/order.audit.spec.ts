@@ -102,7 +102,7 @@ describe('OrderService writes audit entries', () => {
     });
     await expect(
       service.updateStatus(OID, { status: OrderStatus.CONFIRMED }, ACTOR),
-    ).rejects.toThrow('boom');
+    ).rejects.toThrow('Could not complete the update');
     expect(session.abortTransaction).toHaveBeenCalled();
     expect(session.commitTransaction).not.toHaveBeenCalled();
   });
