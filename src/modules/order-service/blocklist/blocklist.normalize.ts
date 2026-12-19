@@ -11,7 +11,7 @@ const ABBREVIATIONS: Record<string, string> = {
 
 /**
  * Address key from (street, city, postalCode). Used for BOTH blocklist entries
- * and checkout lookups so they always match. NFC, lowercase, any digit script
+ * and checkout lookups so they always match. NFKC (folds full-width letters), lowercase, any digit script
  * to ASCII, punctuation collapsed (Bangla vowel signs kept), common
  * abbreviations expanded.
  */
@@ -25,7 +25,7 @@ export function normalizeAddress(parts: {
       .filter((p) => p !== undefined && p !== null && String(p).trim() !== '')
       .map((p) => String(p))
       .join(' ')
-      .normalize('NFC'),
+      .normalize('NFKC'),
   )
     .toLowerCase()
     .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')

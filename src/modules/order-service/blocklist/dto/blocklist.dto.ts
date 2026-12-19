@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  ValidateIf,
 } from 'class-validator';
 import { QueryOptions } from 'src/common/dto/queryOptions.dto';
 import { BlocklistType } from '../schemas/blocklist.schema';
@@ -18,7 +19,7 @@ export class CreateBlocklistDto {
 
   @ApiProperty({
     description:
-      'PHONE: a Bangladesh mobile number (any format). ADDRESS: the street line (add city / postalCode as separate fields).',
+      'PHONE: a Bangladesh mobile number (any format). ADDRESS: the street line (city and postalCode are also required).',
   })
   @IsString()
   @IsNotEmpty()
@@ -27,16 +28,20 @@ export class CreateBlocklistDto {
 
   @ApiPropertyOptional({
     description:
-      'ADDRESS only: city. Include it (and postalCode) when the checkout address has them so the key matches; `value` is then the street.',
+      'Required when type=ADDRESS (checkout addresses always have a city, so the key only matches with it).',
   })
-  @IsOptional()
+  @ValidateIf((o: CreateBlocklistDto) => o.type === BlocklistType.ADDRESS)
   @IsString()
+  @IsNotEmpty()
   @MaxLength(100)
   city?: string;
 
-  @ApiPropertyOptional({ description: 'ADDRESS only: postal code' })
-  @IsOptional()
+  @ApiPropertyOptional({
+    description: 'Required when type=ADDRESS (same reason as city).',
+  })
+  @ValidateIf((o: CreateBlocklistDto) => o.type === BlocklistType.ADDRESS)
   @IsString()
+  @IsNotEmpty()
   @MaxLength(20)
   postalCode?: string;
 

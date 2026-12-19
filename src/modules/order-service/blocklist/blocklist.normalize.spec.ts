@@ -79,3 +79,17 @@ describe('normalizeAddress extras', () => {
     );
   });
 });
+
+describe('normalizeAddress NFKC', () => {
+  it('folds full-width Latin letters', () => {
+    expect(normalizeAddress({ street: 'Ｈｏｕｓｅ' })).toBe(
+      normalizeAddress({ street: 'house' }),
+    );
+  });
+  it('still distinguishes Bangla words by vowel signs', () => {
+    expect(normalizeAddress({ street: 'কিশোর' })).not.toBe(
+      normalizeAddress({ street: 'কশর' }),
+    );
+    expect(normalizeAddress({ street: 'কিশোর' })).toBe('কিশোর');
+  });
+});
