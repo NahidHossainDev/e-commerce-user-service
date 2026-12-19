@@ -4,6 +4,7 @@ jest.mock('uuid', () => ({ v7: () => 'uuid', validate: () => true }));
 import { NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { OrderStatus, PaymentMethod } from 'src/common/interface';
+import { OrderSchema } from './schemas/order.schema';
 import { OrderAuditService } from './order-audit.service';
 import { ACTOR, buildOrderService } from './order.spec-helpers';
 import {
@@ -71,6 +72,20 @@ describe('OrderAuditService', () => {
     await expect(svc.listForOrder(OID)).resolves.toEqual([{ a: 1 }]);
     expect(chain.sort).toHaveBeenCalledWith({ createdAt: -1, _id: -1 });
     await expect(svc.listForOrder('x')).rejects.toThrow(NotFoundException);
+  });
+});
+
+describe('Order schema indexes', () => {
+  it('has partial indexes for the COD report date fields', () => {
+    const idx = OrderSchema.indexes();
+    for (const field of ['deliveredAt', 'deliveryFailedAt', 'cancelledAt']) {
+      expect(idx).toContainEqual([
+        { [field]: 1 },
+        expect.objectContaining({
+          partialFilterExpression: { [field]: { $exists: true } },
+        }),
+      ]);
+    }
   });
 });
 

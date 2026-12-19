@@ -189,6 +189,13 @@ export class Order {
 
 export const OrderSchema = SchemaFactory.createForClass(Order);
 OrderSchema.index({ createdAt: -1 });
+// COD report: per-day lookups by outcome date. Partial: most orders have none.
+for (const field of ['deliveredAt', 'deliveryFailedAt', 'cancelledAt']) {
+  OrderSchema.index(
+    { [field]: 1 },
+    { partialFilterExpression: { [field]: { $exists: true } } },
+  );
+}
 OrderSchema.set('toJSON', {
   transform: (_doc, ret) => {
     delete (ret as { adminNotes?: unknown }).adminNotes;

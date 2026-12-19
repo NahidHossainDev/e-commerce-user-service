@@ -80,46 +80,65 @@ describe('query DTO validation', () => {
 });
 
 describe('OrderService.getStats', () => {
-  it('computes the new counters from a single aggregate', async () => {
-    const aggregate = jest.fn().mockResolvedValue([{ todayOrders: 2 }]);
-    const { service } = buildOrderService({ model: { aggregate } });
-    await expect(service.getStats()).resolves.toEqual({ todayOrders: 2 });
+  const build = (main: any[], pending = 0, shipped = 0, cod: any[] = []) => {
+    const aggregate = jest
+      .fn()
+      .mockResolvedValueOnce(main)
+      .mockResolvedValueOnce(cod);
+    const countDocuments = jest
+      .fn()
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce(shipped);
+    return {
+      aggregate,
+      countDocuments,
+      ...buildOrderService({ model: { aggregate, countDocuments } }),
+    };
+  };
+
+  it('computes the new counters; status-keyed ones use status-led queries', async () => {
+    const { service, aggregate, countDocuments } = build(
+      [{ todayOrders: 2 }],
+      4,
+      7,
+      [{ total: 12500 }],
+    );
+    await expect(service.getStats()).resolves.toEqual({
+      todayOrders: 2,
+      pendingConfirmation: 4,
+      shippedOutstanding: 7,
+      codToCollect: 12500,
+    });
     const group = aggregate.mock.calls[0][0][0].$group;
-    for (const key of [
-      'todayOrders',
-      'todayRevenue',
-      'pendingConfirmation',
-      'shippedOutstanding',
-      'codToCollect',
-    ]) {
+    for (const key of ['todayOrders', 'todayRevenue']) {
       expect(group).toHaveProperty(key);
     }
-    // todayRevenue excludes cancelled + failed
     expect(JSON.stringify(group.todayRevenue)).toContain('CANCELLED');
     expect(JSON.stringify(group.todayRevenue)).toContain('DELIVERY_FAILED');
-    // codToCollect: SHIPPED + COD + not PAID
-    const cod = JSON.stringify(group.codToCollect);
-    expect(cod).toContain('SHIPPED');
-    expect(cod).toContain('COD');
-    expect(cod).toContain('$ne');
-    expect(cod).toContain('PAID');
-    // "today" boundary is the Dhaka midnight
+    expect(countDocuments).toHaveBeenNthCalledWith(1, { status: 'PENDING' });
+    expect(countDocuments).toHaveBeenNthCalledWith(2, { status: 'SHIPPED' });
+    // codToCollect: SHIPPED + COD + not PAID, matched on status first
+    const match = aggregate.mock.calls[1][0][0].$match;
+    expect(Object.keys(match)[0]).toBe('status');
+    expect(match).toEqual({
+      status: 'SHIPPED',
+      'billingInfo.paymentMethod': 'COD',
+      'billingInfo.paymentStatus': { $ne: 'PAID' },
+    });
     const boundary = group.todayOrders.$sum.$cond[0].$gte[1];
     expect(boundary.getTime()).toBe(dhakaStartOfDay(new Date()).getTime());
   });
 
   it('returns zeroed defaults with every key when there are no orders', async () => {
-    const { service } = buildOrderService({
-      model: { aggregate: jest.fn().mockResolvedValue([]) },
-    });
-    const s = await service.getStats();
-    expect(s).toMatchObject({
+    const { service } = build([]);
+    expect(await service.getStats()).toMatchObject({
       totalOrders: 0,
       todayOrders: 0,
       todayRevenue: 0,
       pendingConfirmation: 0,
       shippedOutstanding: 0,
       codToCollect: 0,
+      deliveryFailedOrders: 0,
     });
   });
 });

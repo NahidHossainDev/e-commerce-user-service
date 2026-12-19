@@ -1410,93 +1410,95 @@ export class OrderService {
         },
       ],
     };
-    const stats = await this.orderModel.aggregate([
-      {
-        $group: {
-          _id: null,
-          totalOrders: { $sum: 1 },
-          todayOrders: { $sum: { $cond: [isToday, 1, 0] } },
-          todayRevenue: {
-            $sum: {
-              $cond: [
-                { $and: [isToday, countedForRevenue] },
-                '$billingInfo.payableAmount',
-                0,
-              ],
-            },
-          },
-          pendingConfirmation: {
-            $sum: { $cond: [{ $eq: ['$status', OrderStatus.PENDING] }, 1, 0] },
-          },
-          shippedOutstanding: {
-            $sum: { $cond: [{ $eq: ['$status', OrderStatus.SHIPPED] }, 1, 0] },
-          },
-          codToCollect: {
-            $sum: {
-              $cond: [
-                {
-                  $and: [
-                    { $eq: ['$status', OrderStatus.SHIPPED] },
-                    {
-                      $eq: ['$billingInfo.paymentMethod', PaymentMethod.COD],
-                    },
-                    {
-                      $ne: ['$billingInfo.paymentStatus', PaymentStatus.PAID],
-                    },
+    // Status-keyed numbers use their own queries so they hit the status index
+    // instead of scanning every order inside the big $group.
+    const [stats, pendingConfirmation, shippedOutstanding, cod] =
+      await Promise.all([
+        this.orderModel.aggregate([
+          {
+            $group: {
+              _id: null,
+              totalOrders: { $sum: 1 },
+              todayOrders: { $sum: { $cond: [isToday, 1, 0] } },
+              todayRevenue: {
+                $sum: {
+                  $cond: [
+                    { $and: [isToday, countedForRevenue] },
+                    '$billingInfo.payableAmount',
+                    0,
                   ],
                 },
-                '$billingInfo.payableAmount',
-                0,
-              ],
+              },
+              totalRevenue: {
+                $sum: {
+                  $cond: [
+                    { $eq: ['$billingInfo.paymentStatus', PaymentStatus.PAID] },
+                    '$billingInfo.payableAmount',
+                    0,
+                  ],
+                },
+              },
+              pendingOrders: {
+                $sum: {
+                  $cond: [{ $eq: ['$status', OrderStatus.PENDING] }, 1, 0],
+                },
+              },
+              confirmedOrders: {
+                $sum: {
+                  $cond: [{ $eq: ['$status', OrderStatus.CONFIRMED] }, 1, 0],
+                },
+              },
+              shippedOrders: {
+                $sum: {
+                  $cond: [{ $eq: ['$status', OrderStatus.SHIPPED] }, 1, 0],
+                },
+              },
+              deliveredOrders: {
+                $sum: {
+                  $cond: [{ $eq: ['$status', OrderStatus.DELIVERED] }, 1, 0],
+                },
+              },
+              cancelledOrders: {
+                $sum: {
+                  $cond: [{ $eq: ['$status', OrderStatus.CANCELLED] }, 1, 0],
+                },
+              },
+              deliveryFailedOrders: {
+                $sum: {
+                  $cond: [
+                    { $eq: ['$status', OrderStatus.DELIVERY_FAILED] },
+                    1,
+                    0,
+                  ],
+                },
+              },
             },
           },
-          totalRevenue: {
-            $sum: {
-              $cond: [
-                { $eq: ['$billingInfo.paymentStatus', PaymentStatus.PAID] },
-                '$billingInfo.payableAmount',
-                0,
-              ],
+        ]),
+        this.orderModel.countDocuments({ status: OrderStatus.PENDING }),
+        this.orderModel.countDocuments({ status: OrderStatus.SHIPPED }),
+        this.orderModel.aggregate([
+          {
+            $match: {
+              status: OrderStatus.SHIPPED,
+              'billingInfo.paymentMethod': PaymentMethod.COD,
+              'billingInfo.paymentStatus': { $ne: PaymentStatus.PAID },
             },
           },
-          pendingOrders: {
-            $sum: { $cond: [{ $eq: ['$status', OrderStatus.PENDING] }, 1, 0] },
-          },
-          confirmedOrders: {
-            $sum: {
-              $cond: [{ $eq: ['$status', OrderStatus.CONFIRMED] }, 1, 0],
+          {
+            $group: {
+              _id: null,
+              total: { $sum: '$billingInfo.payableAmount' },
             },
           },
-          shippedOrders: {
-            $sum: { $cond: [{ $eq: ['$status', OrderStatus.SHIPPED] }, 1, 0] },
-          },
-          deliveredOrders: {
-            $sum: {
-              $cond: [{ $eq: ['$status', OrderStatus.DELIVERED] }, 1, 0],
-            },
-          },
-          cancelledOrders: {
-            $sum: {
-              $cond: [{ $eq: ['$status', OrderStatus.CANCELLED] }, 1, 0],
-            },
-          },
-          deliveryFailedOrders: {
-            $sum: {
-              $cond: [{ $eq: ['$status', OrderStatus.DELIVERY_FAILED] }, 1, 0],
-            },
-          },
-        },
-      },
-    ]);
+        ]),
+      ]);
 
-    return (
-      stats[0] || {
+    return {
+      ...(stats[0] || {
         totalOrders: 0,
         todayOrders: 0,
         todayRevenue: 0,
-        pendingConfirmation: 0,
-        shippedOutstanding: 0,
-        codToCollect: 0,
         totalRevenue: 0,
         pendingOrders: 0,
         confirmedOrders: 0,
@@ -1504,8 +1506,11 @@ export class OrderService {
         deliveredOrders: 0,
         cancelledOrders: 0,
         deliveryFailedOrders: 0,
-      }
-    );
+      }),
+      pendingConfirmation,
+      shippedOutstanding,
+      codToCollect: cod[0]?.total ?? 0,
+    };
   }
 
   /**
