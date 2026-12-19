@@ -2,7 +2,7 @@ import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { SkipThrottle } from '@nestjs/throttler';
-import { Connection } from 'mongoose';
+import { Connection, ConnectionStates } from 'mongoose';
 
 /** Liveness/readiness probe for Cloud Run: GET /api/v1/health */
 @ApiExcludeController()
@@ -13,8 +13,7 @@ export class HealthController {
 
   @Get()
   check() {
-    // readyState 1 = connected
-    if (this.connection.readyState !== 1) {
+    if (this.connection.readyState !== ConnectionStates.connected) {
       throw new ServiceUnavailableException('database not connected');
     }
     return { status: 'ok' };
