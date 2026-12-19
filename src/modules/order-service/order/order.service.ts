@@ -1781,8 +1781,14 @@ export class OrderService {
 
     if (!order) return;
 
-    // Duplicate / late event for an order that is already paid.
-    if (order.billingInfo.paymentStatus === PaymentStatus.PAID) return;
+    // Duplicate / late event for an order whose payment is already settled
+    // (paid, or its money already went back to the wallet).
+    if (
+      order.billingInfo.paymentStatus === PaymentStatus.PAID ||
+      order.billingInfo.paymentStatus === PaymentStatus.REFUNDED
+    ) {
+      return;
+    }
 
     const expectedAmount =
       order.billingInfo.payableAmount -
@@ -1798,11 +1804,16 @@ export class OrderService {
       return;
     }
 
-    if (order.status === OrderStatus.CANCELLED) {
-      // Paid after the customer cancelled (e.g. simulator page left open):
-      // give the money back as wallet balance.
-      if (order.billingInfo.paymentStatus === PaymentStatus.REFUNDED) return;
-      const reference = `ORDER-CANCEL-${order.orderId}`;
+    if (
+      order.status === OrderStatus.CANCELLED ||
+      order.status === OrderStatus.DELIVERY_FAILED
+    ) {
+      // Paid after the order was cancelled / delivery failed (e.g. simulator
+      // page left open): give the money back as wallet balance, never PAID.
+      const reference =
+        order.status === OrderStatus.CANCELLED
+          ? `ORDER-CANCEL-${order.orderId}`
+          : `ORDER-DELIVERY-FAILED-LATE-${order.orderId}-${event.transactionId}`;
       const session = await this.connection.startSession();
       try {
         await session.withTransaction(async () => {
