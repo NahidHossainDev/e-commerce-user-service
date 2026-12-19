@@ -31,7 +31,10 @@ import {
   UpdateShippingAddressDto,
 } from '../dto/order.dto';
 import { CustomerOrderHistoryDto } from '../dto/customer-history.dto';
-import { OrderQueryOptions } from '../dto/order.query-options.dto';
+import {
+  CodReportQueryDto,
+  OrderQueryOptions,
+} from '../dto/order.query-options.dto';
 import { OrderActor, OrderService } from '../order.service';
 
 const toActor = (user: UserDocument): OrderActor => ({
@@ -53,8 +56,20 @@ export class AdminOrderController {
     return this.orderService.getStats();
   }
 
+  @Get('reports/cod')
+  @ApiOperation({
+    summary:
+      'Per-day COD delivered / failed / cancelled counts and amounts (Asia/Dhaka days, max 92)',
+  })
+  codReport(@Query() query: CodReportQueryDto) {
+    return this.orderService.getCodReport(query);
+  }
+
   @Get()
-  @ApiOperation({ summary: 'Get all orders with optional filters' })
+  @ApiOperation({
+    summary:
+      'Get all orders (filters: status, paymentStatus, search = order no. or phone, sort = newest|oldest)',
+  })
   findAll(@Query() query: OrderQueryOptions) {
     return this.orderService.findAllForAdmin(query);
   }

@@ -70,7 +70,11 @@ import {
   UpdatePaymentStatusDto,
 } from './dto/order.dto';
 import { OrderAuditEntry, OrderAuditService } from './order-audit.service';
-import { OrderQueryOptions } from './dto/order.query-options.dto';
+import {
+  CodReportQueryDto,
+  OrderQueryOptions,
+} from './dto/order.query-options.dto';
+import { DHAKA_TZ, dhakaRange, dhakaStartOfDay } from './order-time.util';
 import {
   allowOnlinePayments,
   assertOrderAmountsAllowed,
@@ -89,6 +93,15 @@ import {
   PaymentMethod,
   PaymentStatus,
 } from './schemas/order.schema';
+
+export interface CodReportDay {
+  date: string;
+  delivered: number;
+  deliveredAmount: number;
+  failed: number;
+  failedAmount: number;
+  cancelled: number;
+}
 
 /** Who performed an admin/customer action (ids only, no personal data). */
 export interface OrderActor {
@@ -867,15 +880,34 @@ export class OrderService {
     includeCustomer = false,
   ): Promise<IPaginatedResponse<OrderDocument>> {
     const paginateQueries: any = pick(query, paginateOptions);
-    if (paginateQueries.sortOrder) {
-      paginateQueries.sortOrder = paginateQueries.sortOrder === 'asc' ? 1 : -1;
+    // `sort` is a whitelisted preset (never a field name from the client).
+    if (query.sort === 'oldest') {
+      paginateQueries.sortBy = 'createdAt';
+      paginateQueries.sortOrder = 'asc';
+    } else if (query.sort === 'newest') {
+      paginateQueries.sortBy = 'createdAt';
+      paginateQueries.sortOrder = 'desc';
     }
 
     const { searchTerm, ...remainingFilters } = query;
 
     const filterQuery = {};
 
-    if (searchTerm) {
+    const search = query.search?.trim();
+    if (search) {
+      // Order number or phone, matched against explicit fields only.
+      const digits = search.replace(/\D/g, '');
+      const clauses: Record<string, unknown>[] = [
+        { orderId: { $regex: escapeRegex(search), $options: 'i' } },
+      ];
+      if (digits.length >= 3) {
+        const tail = digits.length > 10 ? digits.slice(-10) : digits;
+        clauses.push({
+          'shippingAddress.phoneNumber': { $regex: escapeRegex(tail) },
+        });
+      }
+      filterQuery['$or'] = clauses;
+    } else if (searchTerm) {
       filterQuery['$or'] = orderSearchableFields.map((field) => ({
         [field]: { $regex: escapeRegex(searchTerm), $options: 'i' },
       }));
@@ -1288,11 +1320,58 @@ export class OrderService {
   }
 
   async getStats(): Promise<any> {
+    const todayStart = dhakaStartOfDay(new Date());
+    const isToday = { $gte: ['$createdAt', todayStart] };
+    const countedForRevenue = {
+      $not: [
+        {
+          $in: [
+            '$status',
+            [OrderStatus.CANCELLED, OrderStatus.DELIVERY_FAILED],
+          ],
+        },
+      ],
+    };
     const stats = await this.orderModel.aggregate([
       {
         $group: {
           _id: null,
           totalOrders: { $sum: 1 },
+          todayOrders: { $sum: { $cond: [isToday, 1, 0] } },
+          todayRevenue: {
+            $sum: {
+              $cond: [
+                { $and: [isToday, countedForRevenue] },
+                '$billingInfo.payableAmount',
+                0,
+              ],
+            },
+          },
+          pendingConfirmation: {
+            $sum: { $cond: [{ $eq: ['$status', OrderStatus.PENDING] }, 1, 0] },
+          },
+          shippedOutstanding: {
+            $sum: { $cond: [{ $eq: ['$status', OrderStatus.SHIPPED] }, 1, 0] },
+          },
+          codToCollect: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ['$status', OrderStatus.SHIPPED] },
+                    {
+                      $eq: ['$billingInfo.paymentMethod', PaymentMethod.COD],
+                    },
+                    {
+                      $ne: ['$billingInfo.paymentStatus', PaymentStatus.PAID],
+                    },
+                  ],
+                },
+                '$billingInfo.payableAmount',
+                0,
+              ],
+            },
+          },
           totalRevenue: {
             $sum: {
               $cond: [
@@ -1335,6 +1414,11 @@ export class OrderService {
     return (
       stats[0] || {
         totalOrders: 0,
+        todayOrders: 0,
+        todayRevenue: 0,
+        pendingConfirmation: 0,
+        shippedOutstanding: 0,
+        codToCollect: 0,
         totalRevenue: 0,
         pendingOrders: 0,
         confirmedOrders: 0,
@@ -1344,6 +1428,75 @@ export class OrderService {
         deliveryFailedOrders: 0,
       }
     );
+  }
+
+  /**
+   * COD outcomes per Asia/Dhaka day: delivered (by deliveredAt), failed (by
+   * deliveryFailedAt) and cancelled (by cancelledAt). Range is inclusive and
+   * limited to 92 days; days without activity are returned as zeros.
+   */
+  async getCodReport(query: CodReportQueryDto): Promise<CodReportDay[]> {
+    const range = dhakaRange(query.from, query.to);
+    if ('error' in range) throw new BadRequestException(range.error);
+    const { start, endExclusive, days } = range;
+
+    const byDay = (dateField: string) => [
+      {
+        $match: {
+          'billingInfo.paymentMethod': PaymentMethod.COD,
+          [dateField]: { $gte: start, $lt: endExclusive },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            $dateToString: {
+              format: '%Y-%m-%d',
+              date: `$${dateField}`,
+              timezone: DHAKA_TZ,
+            },
+          },
+          count: { $sum: 1 },
+          amount: { $sum: '$billingInfo.payableAmount' },
+        },
+      },
+    ];
+
+    const [facets] = await this.orderModel.aggregate([
+      {
+        $match: {
+          'billingInfo.paymentMethod': PaymentMethod.COD,
+          $or: [
+            { deliveredAt: { $gte: start, $lt: endExclusive } },
+            { deliveryFailedAt: { $gte: start, $lt: endExclusive } },
+            { cancelledAt: { $gte: start, $lt: endExclusive } },
+          ],
+        },
+      },
+      {
+        $facet: {
+          delivered: byDay('deliveredAt'),
+          failed: byDay('deliveryFailedAt'),
+          cancelled: byDay('cancelledAt'),
+        },
+      },
+    ]);
+    const pick = (name: string) =>
+      new Map<string, { count: number; amount: number }>(
+        ((facets?.[name] ?? []) as any[]).map((r) => [r._id, r]),
+      );
+    const delivered = pick('delivered');
+    const failed = pick('failed');
+    const cancelled = pick('cancelled');
+
+    return days.map((date) => ({
+      date,
+      delivered: delivered.get(date)?.count ?? 0,
+      deliveredAmount: delivered.get(date)?.amount ?? 0,
+      failed: failed.get(date)?.count ?? 0,
+      failedAmount: failed.get(date)?.amount ?? 0,
+      cancelled: cancelled.get(date)?.count ?? 0,
+    }));
   }
 
   async applyCoupon(userId: string, dto: ApplyCouponDto): Promise<BillingInfo> {
