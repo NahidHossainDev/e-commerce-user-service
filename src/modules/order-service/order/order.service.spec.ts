@@ -57,6 +57,7 @@ describe('OrderService payments', () => {
       emitter,
       {} as any,
       {} as any,
+      {} as any,
     );
   });
 

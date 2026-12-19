@@ -29,6 +29,16 @@ import { CartService } from 'src/modules/order-service/cart/cart.service';
 import { CartDocument } from 'src/modules/order-service/cart/schemas/cart.schema';
 import { CouponService } from 'src/modules/order-service/coupon/coupon.service';
 import { CouponDocument } from 'src/modules/order-service/coupon/schemas/coupon.schema';
+import { User, UserDocument } from 'src/modules/user-service/user/user.schema';
+import {
+  ADMIN_ORDER_USER_SELECT,
+  normalizePhone,
+  withCustomerSummary,
+} from './order-customer.util';
+import {
+  CustomerOrderHistoryDto,
+  SharedPhoneAccountDto,
+} from './dto/customer-history.dto';
 import { DeliveryConfigService } from '../delivery/delivery-config.service';
 import { WalletService } from '../../payment-service/wallet/wallet.service';
 import { escapeRegex, paginationHelpers, pick } from 'src/utils/helpers';
@@ -102,6 +112,7 @@ export class OrderService {
     private readonly eventEmitter: EventEmitter2,
     @InjectConnection() private readonly connection: Connection,
     private readonly walletService: WalletService,
+    @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
   ) {}
 
   async checkout(userId: string, payload: CheckoutDto): Promise<OrderDocument> {
@@ -355,9 +366,26 @@ export class OrderService {
 
   private snapshotAddress(address: any) {
     if (!address) return undefined;
-    const { fullName, phoneNumber, type, street, city, state, postalCode, country } =
-      address;
-    return { fullName, phoneNumber, type, street, city, state, postalCode, country };
+    const {
+      fullName,
+      phoneNumber,
+      type,
+      street,
+      city,
+      state,
+      postalCode,
+      country,
+    } = address;
+    return {
+      fullName,
+      phoneNumber,
+      type,
+      street,
+      city,
+      state,
+      postalCode,
+      country,
+    };
   }
 
   async updateStatus(
@@ -507,6 +535,7 @@ export class OrderService {
 
   async findAll(
     query: OrderQueryOptions,
+    includeCustomer = false,
   ): Promise<IPaginatedResponse<OrderDocument>> {
     const paginateQueries: any = pick(query, paginateOptions);
     if (paginateQueries.sortOrder) {
@@ -551,8 +580,21 @@ export class OrderService {
       model: this.orderModel,
       paginationQuery: pagination,
       filterQuery,
-      populate: ['addressId'],
-    });
+      populate: includeCustomer
+        ? ['addressId', { path: 'userId', select: ADMIN_ORDER_USER_SELECT }]
+        : ['addressId'],
+    }).then((res) =>
+      includeCustomer
+        ? { ...res, data: res.data.map((o) => withCustomerSummary(o)) }
+        : res,
+    );
+  }
+
+  /** Admin list: same as findAll plus a safe customer summary on userId. */
+  findAllForAdmin(
+    query: OrderQueryOptions,
+  ): Promise<IPaginatedResponse<OrderDocument>> {
+    return this.findAll(query, true);
   }
 
   async findAllByUser(
@@ -567,6 +609,174 @@ export class OrderService {
     const order = await this.orderModel.findById(id).populate('addressId');
     if (!order) throw new NotFoundException('Order not found');
     return order;
+  }
+
+  /** Admin detail: populates a safe customer summary on userId. */
+  async findOneForAdmin(id: string): Promise<OrderDocument> {
+    const order = await this.orderModel
+      .findById(id)
+      .populate('addressId')
+      .populate('userId', ADMIN_ORDER_USER_SELECT);
+    if (!order) throw new NotFoundException('Order not found');
+    return withCustomerSummary(order) as OrderDocument;
+  }
+
+  /** Order counts, spend and shared-phone accounts for one customer. */
+  async getCustomerHistory(userId: string): Promise<CustomerOrderHistoryDto> {
+    if (!Types.ObjectId.isValid(userId)) {
+      throw new BadRequestException('Invalid user ID');
+    }
+    const uid = new Types.ObjectId(userId);
+    const S = OrderStatus;
+    // DELIVERY_FAILED may not exist on the enum yet, so use the literal.
+    const DELIVERY_FAILED = 'DELIVERY_FAILED';
+    const count = (statuses: string[]) => ({
+      $sum: { $cond: [{ $in: ['$status', statuses] }, 1, 0] },
+    });
+
+    const [agg] = await this.orderModel.aggregate([
+      { $match: { userId: uid } },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          delivered: count([S.DELIVERED]),
+          deliveryFailed: count([DELIVERY_FAILED]),
+          cancelled: count([S.CANCELLED]),
+          returned: count([S.RETURNED]),
+          refunded: count([S.REFUNDED]),
+          active: count([S.PENDING, S.CONFIRMED, S.PACKED, S.SHIPPED]),
+          totalSpent: {
+            $sum: {
+              $cond: [
+                { $eq: ['$status', S.DELIVERED] },
+                { $ifNull: ['$billingInfo.payableAmount', 0] },
+                0,
+              ],
+            },
+          },
+          firstOrderAt: { $min: '$createdAt' },
+          lastOrderAt: { $max: '$createdAt' },
+          phones: { $addToSet: '$shippingAddress.phoneNumber' },
+        },
+      },
+    ]);
+
+    const user = await this.userModel
+      .findById(uid)
+      .select('phoneNumber')
+      .lean();
+
+    const phones = new Set<string>();
+    for (const p of [...(agg?.phones ?? []), user?.phoneNumber]) {
+      const n = normalizePhone(p);
+      if (n) phones.add(n);
+    }
+
+    let sharedPhoneAccounts: SharedPhoneAccountDto[] = [];
+    if (phones.size) {
+      const rows = await this.orderModel.aggregate([
+        {
+          $match: {
+            userId: { $ne: uid },
+            'shippingAddress.phoneNumber': { $exists: true, $ne: null },
+          },
+        },
+        {
+          $addFields: {
+            _phone: {
+              $let: {
+                vars: {
+                  digits: {
+                    $reduce: {
+                      input: {
+                        $range: [
+                          0,
+                          { $strLenCP: '$shippingAddress.phoneNumber' },
+                        ],
+                      },
+                      initialValue: '',
+                      in: {
+                        $let: {
+                          vars: {
+                            ch: {
+                              $substrCP: [
+                                '$shippingAddress.phoneNumber',
+                                '$$this',
+                                1,
+                              ],
+                            },
+                          },
+                          in: {
+                            $cond: [
+                              {
+                                $and: [
+                                  { $gte: ['$$ch', '0'] },
+                                  { $lte: ['$$ch', '9'] },
+                                ],
+                              },
+                              { $concat: ['$$value', '$$ch'] },
+                              '$$value',
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+                in: {
+                  $cond: [
+                    { $gt: [{ $strLenCP: '$$digits' }, 11] },
+                    {
+                      $substrCP: [
+                        '$$digits',
+                        { $subtract: [{ $strLenCP: '$$digits' }, 11] },
+                        11,
+                      ],
+                    },
+                    '$$digits',
+                  ],
+                },
+              },
+            },
+          },
+        },
+        { $match: { _phone: { $in: [...phones] } } },
+        { $group: { _id: '$userId', orderCount: { $sum: 1 } } },
+        { $sort: { orderCount: -1 } },
+        { $limit: 20 },
+      ]);
+
+      const users = rows.length
+        ? await this.userModel
+            .find({ _id: { $in: rows.map((r) => r._id) } })
+            .select('profile.fullName')
+            .lean()
+        : [];
+      const names = new Map(
+        users.map((u: any) => [String(u._id), u.profile?.fullName ?? null]),
+      );
+      sharedPhoneAccounts = rows.map((r) => ({
+        userId: String(r._id),
+        name: names.get(String(r._id)) ?? null,
+        orderCount: r.orderCount,
+      }));
+    }
+
+    return {
+      userId,
+      total: agg?.total ?? 0,
+      delivered: agg?.delivered ?? 0,
+      deliveryFailed: agg?.deliveryFailed ?? 0,
+      cancelled: agg?.cancelled ?? 0,
+      returned: agg?.returned ?? 0,
+      refunded: agg?.refunded ?? 0,
+      active: agg?.active ?? 0,
+      totalSpent: agg?.totalSpent ?? 0,
+      firstOrderAt: agg?.firstOrderAt ?? null,
+      lastOrderAt: agg?.lastOrderAt ?? null,
+      sharedPhoneAccounts,
+    };
   }
 
   async getOrderByOrderId(
@@ -848,11 +1058,14 @@ export class OrderService {
     }
 
     // Dynamic Delivery Fee calculation via DeliveryConfigService
-    const deliveryResult = await this.deliveryConfigService.calculateDeliveryFee(
-      discountedSubTotal,
-      city,
-      coupon ? { discountType: coupon.discountType, code: coupon.code } : undefined,
-    );
+    const deliveryResult =
+      await this.deliveryConfigService.calculateDeliveryFee(
+        discountedSubTotal,
+        city,
+        coupon
+          ? { discountType: coupon.discountType, code: coupon.code }
+          : undefined,
+      );
     const deliveryCharge = deliveryResult.deliveryFee;
 
     const payableAmount = Math.max(
