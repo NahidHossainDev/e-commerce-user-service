@@ -14,6 +14,7 @@ import { EMAIL_PROVIDER } from './interfaces/email-provider.interface';
 import { NotificationListener } from './notification.listener';
 import { NotificationService } from './notification.service';
 import { ConsoleEmailProvider } from './providers/console-email.provider';
+import { SmsService } from './providers/sms.service';
 import { InAppChannelHandler } from './providers/in-app-channel.handler';
 import { NodemailerEmailProvider } from './providers/nodemailer-email.provider';
 import { SendGridEmailProvider } from './providers/sendgrid-email.provider';
@@ -34,6 +35,7 @@ import {
   providers: [
     NotificationService,
     NotificationListener,
+    SmsService,
     InAppChannelHandler,
     {
       provide: EMAIL_PROVIDER,

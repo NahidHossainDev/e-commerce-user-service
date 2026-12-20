@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
+import { SmsService } from './providers/sms.service';
 import { OrderCreatedEvent, OrderEvents } from 'src/common/events/order.events';
 import { OrderStatus } from 'src/common/interface';
 import { config } from 'src/config';
@@ -41,6 +42,18 @@ function shippingDetails(event: {
   return parts.length ? ` ${parts.join(' ')}` : '';
 }
 
+/** Short SMS texts for the order events customers get by SMS. */
+export const orderSmsText = {
+  placed: (orderId: string, payableAmount: number) =>
+    `Order ${orderId} placed. Please pay ৳${payableAmount} in cash on delivery. Thank you!`,
+  shipped: (
+    orderId: string,
+    details: { courierName?: string; trackingNumber?: string },
+  ) => `Your order ${orderId} is on its way.${shippingDetails(details)}`,
+  delivered: (orderId: string) =>
+    `Order ${orderId} has been delivered. Thank you for shopping with us!`,
+};
+
 /** Tells the customer when money was returned to their wallet. */
 const walletNote = (amount?: number): string =>
   amount && amount > 0
@@ -53,6 +66,7 @@ export class NotificationListener {
 
   constructor(
     private readonly notificationService: NotificationService,
+    private readonly smsService: SmsService,
     @InjectModel(Order.name)
     private readonly orderModel: Model<OrderDocument>,
   ) {}
@@ -86,6 +100,22 @@ export class NotificationListener {
         `Failed to send order placed notification for order ${event.orderId}:`,
         error,
       );
+    }
+    await this.sendOrderSms(
+      event.orderId,
+      orderSmsText.placed(event.orderId, event.payableAmount),
+    );
+  }
+
+  /** SMS goes to the delivery contact phone on the order. Never throws. */
+  private async sendOrderSms(orderId: string, text: string) {
+    try {
+      const order = await this.orderModel
+        .findOne({ orderId }, { shippingAddress: 1 })
+        .lean();
+      await this.smsService.send(order?.shippingAddress?.phoneNumber, text);
+    } catch (error) {
+      this.logger.error(`Failed to send order SMS for ${orderId}:`, error);
     }
   }
 
@@ -172,6 +202,18 @@ export class NotificationListener {
           url: `/user/orders/${event.orderId}`,
         },
       });
+
+      if (event.status === OrderStatus.SHIPPED) {
+        await this.sendOrderSms(
+          event.orderId,
+          orderSmsText.shipped(event.orderId, event),
+        );
+      } else if (event.status === OrderStatus.DELIVERED) {
+        await this.sendOrderSms(
+          event.orderId,
+          orderSmsText.delivered(event.orderId),
+        );
+      }
     } catch (error) {
       this.logger.error(
         `Failed to process order status notification for order ${event.orderId}:`,

@@ -8,11 +8,13 @@ import {
 } from './interfaces/notification.interface';
 import { NotificationListener } from './notification.listener';
 import { NotificationService } from './notification.service';
+import { SmsService } from './providers/sms.service';
 
 describe('NotificationListener', () => {
   let listener: NotificationListener;
   let notificationService: any;
   let orderModel: any;
+  let smsService: any;
 
   beforeEach(async () => {
     notificationService = {
@@ -24,6 +26,7 @@ describe('NotificationListener', () => {
     orderModel = {
       findOne: jest.fn(),
     };
+    smsService = { send: jest.fn().mockResolvedValue(true) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -32,6 +35,7 @@ describe('NotificationListener', () => {
           provide: NotificationService,
           useValue: notificationService,
         },
+        { provide: SmsService, useValue: smsService },
         {
           provide: getModelToken(Order.name),
           useValue: orderModel,
@@ -249,6 +253,77 @@ describe('NotificationListener', () => {
           title: 'Refund Processed',
         }),
       );
+    });
+  });
+
+  describe('order SMS', () => {
+    const withPhone = (phone?: string) =>
+      orderModel.findOne.mockReturnValue({
+        lean: jest
+          .fn()
+          .mockResolvedValue({
+            userId: 'u1',
+            shippingAddress: { phoneNumber: phone },
+          }),
+      });
+
+    it('texts the delivery phone when an order is placed', async () => {
+      withPhone('+8801712345678');
+      await listener.handleOrderCreatedEvent({
+        orderId: 'ORD-1',
+        userId: 'u1',
+        items: [],
+        totalAmount: 300,
+        payableAmount: 370,
+        timestamp: new Date(),
+      } as any);
+      expect(smsService.send).toHaveBeenCalledWith(
+        '+8801712345678',
+        expect.stringContaining('ORD-1'),
+      );
+      expect(smsService.send.mock.calls[0][1]).toContain('৳370');
+    });
+
+    it('texts on SHIPPED with courier details and on DELIVERED', async () => {
+      withPhone('+8801712345678');
+      await listener.handleOrderStatusUpdatedEvent({
+        orderId: 'ORD-1',
+        userId: 'u1',
+        status: OrderStatus.SHIPPED,
+        courierName: 'Pathao',
+        trackingNumber: 'T123',
+      });
+      await listener.handleOrderStatusUpdatedEvent({
+        orderId: 'ORD-1',
+        userId: 'u1',
+        status: OrderStatus.DELIVERED,
+      });
+      expect(smsService.send).toHaveBeenCalledTimes(2);
+      expect(smsService.send.mock.calls[0][1]).toContain('Pathao');
+      expect(smsService.send.mock.calls[1][1]).toContain('delivered');
+    });
+
+    it('does not text on other statuses', async () => {
+      withPhone('+8801712345678');
+      await listener.handleOrderStatusUpdatedEvent({
+        orderId: 'ORD-1',
+        userId: 'u1',
+        status: OrderStatus.CONFIRMED,
+      });
+      expect(smsService.send).not.toHaveBeenCalled();
+    });
+
+    it('does not break the in-app notification when the SMS fails', async () => {
+      withPhone('+8801712345678');
+      smsService.send.mockRejectedValue(new Error('gateway down'));
+      await expect(
+        listener.handleOrderStatusUpdatedEvent({
+          orderId: 'ORD-1',
+          userId: 'u1',
+          status: OrderStatus.DELIVERED,
+        }),
+      ).resolves.toBeUndefined();
+      expect(notificationService.send).toHaveBeenCalled();
     });
   });
 });
