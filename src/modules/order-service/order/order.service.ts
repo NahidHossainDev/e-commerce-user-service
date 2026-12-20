@@ -71,6 +71,7 @@ import {
   BulkOrderStatusResultDto,
   CancelOrderDto,
   CheckoutDto,
+  TrackOrderDto,
   RetryPaymentDto,
   UpdateCourierDto,
   UpdateOrderStatusDto,
@@ -82,6 +83,7 @@ import {
   CodReportQueryDto,
   OrderQueryOptions,
 } from './dto/order.query-options.dto';
+import { normalizePhone } from 'src/utils/helpers/phone';
 import { DHAKA_TZ, dhakaRange, dhakaStartOfDay } from './order-time.util';
 import {
   allowOnlinePayments,
@@ -182,7 +184,8 @@ export class OrderService {
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly blocklistService: BlocklistService,
     private readonly audit: OrderAuditService,
-    @InjectModel(Refund.name) private readonly refundModel: Model<RefundDocument>,
+    @InjectModel(Refund.name)
+    private readonly refundModel: Model<RefundDocument>,
   ) {}
 
   /**
@@ -1310,6 +1313,45 @@ export class OrderService {
       firstOrderAt: agg?.firstOrderAt ?? null,
       lastOrderAt: agg?.lastOrderAt ?? null,
       sharedPhoneAccounts,
+    };
+  }
+
+  /**
+   * Public tracking by order number + delivery phone. Returns only what a
+   * customer needs to follow the delivery. Wrong phone and unknown order give
+   * the same answer so order numbers cannot be probed.
+   */
+  async trackOrder(dto: TrackOrderDto) {
+    const notFound = () =>
+      new NotFoundException('We could not find an order with these details');
+    const order = await this.orderModel
+      .findOne({ orderId: dto.orderId.trim().toUpperCase() })
+      .select(
+        'orderId status placedAt confirmedAt shippedAt deliveredAt cancelledAt deliveryFailedAt courierName trackingNumber trackingUrl items.quantity billingInfo.payableAmount billingInfo.paymentMethod shippingAddress.phoneNumber',
+      )
+      .lean();
+    if (!order?.shippingAddress?.phoneNumber) throw notFound();
+
+    const given = normalizePhone(dto.phoneNumber);
+    if (!given || given !== normalizePhone(order.shippingAddress.phoneNumber)) {
+      throw notFound();
+    }
+
+    return {
+      orderId: order.orderId,
+      status: order.status,
+      placedAt: order.placedAt,
+      confirmedAt: order.confirmedAt,
+      shippedAt: order.shippedAt,
+      deliveredAt: order.deliveredAt,
+      cancelledAt: order.cancelledAt,
+      deliveryFailedAt: order.deliveryFailedAt,
+      courierName: order.courierName,
+      trackingNumber: order.trackingNumber,
+      trackingUrl: order.trackingUrl,
+      itemCount: (order.items ?? []).reduce((n, i) => n + (i.quantity || 0), 0),
+      payableAmount: order.billingInfo?.payableAmount,
+      paymentMethod: order.billingInfo?.paymentMethod,
     };
   }
 
