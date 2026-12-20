@@ -78,7 +78,10 @@ async function bootstrap() {
 
   // app.startAllMicroservices()
 
-  setupSwagger(app);
+  // Swagger lists every route; keep it off in production unless asked for.
+  if (config.env !== 'production' || process.env.ENABLE_SWAGGER === 'true') {
+    setupSwagger(app);
+  }
   app.setGlobalPrefix('api/v1');
   app.useGlobalFilters(new GlobalExceptionFilter());
   app.useGlobalPipes(

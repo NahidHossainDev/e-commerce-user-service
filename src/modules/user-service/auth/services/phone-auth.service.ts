@@ -66,6 +66,29 @@ export class PhoneAuthService {
       );
     }
 
+    // Per-number hourly limit and a global daily cap (SMS costs money)
+    const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
+    const lastHour = await this.otpLogModel.countDocuments({
+      phoneNumber,
+      attemptedAt: { $gte: hourAgo },
+    });
+    if (lastHour >= 3) {
+      throw new BadRequestException(
+        'Too many codes requested. Please try again in an hour.',
+      );
+    }
+    const sentToday = await this.otpLogModel.countDocuments({
+      attemptedAt: { $gte: today },
+    });
+    if (sentToday >= config.sms.dailyCap) {
+      this.logger.error(
+        `Global daily SMS cap (${config.sms.dailyCap}) reached`,
+      );
+      throw new ServiceUnavailableException(
+        'Phone sign-in is busy right now. Please use email or try later.',
+      );
+    }
+
     // Generate 6-digit numeric OTP
     const rawOtp = generateOtp();
     const otpHash = generateHash(rawOtp);

@@ -62,7 +62,11 @@ export interface Config {
   sms: {
     /** Only 'console' (logs the OTP, for development) exists today. */
     provider: 'console' | '';
+    /** Max OTP SMS sent per day across all numbers (cost guard). */
+    dailyCap: number;
   };
+  /** Cloudflare Turnstile secret. Empty = bot check disabled (dev). */
+  turnstileSecret: string;
   sslcommerz: {
     storeId: string;
     storePassword: string;
@@ -180,7 +184,8 @@ const getConfig = (): Config => {
     },
     mail: {
       provider:
-        (mailProvider as 'nodemailer' | 'sendgrid' | 'ses' | 'console') || 'nodemailer',
+        (mailProvider as 'nodemailer' | 'sendgrid' | 'ses' | 'console') ||
+        'nodemailer',
       host: smtpHost || '',
       port: Number(smtpPort) || 587,
       user: smtpUser || '',
@@ -202,7 +207,9 @@ const getConfig = (): Config => {
     },
     sms: {
       provider: smsProvider === 'console' ? 'console' : '',
+      dailyCap: Number(process.env.SMS_DAILY_CAP) || 300,
     },
+    turnstileSecret: process.env.TURNSTILE_SECRET_KEY || '',
     sslcommerz: {
       storeId: sslcommerzStoreId || '',
       storePassword: sslcommerzStorePassword || '',

@@ -1,3 +1,5 @@
+import { Throttle } from '@nestjs/throttler';
+import { TurnstileGuard } from 'src/common/guards/turnstile.guard';
 import {
   Body,
   Controller,
@@ -29,6 +31,8 @@ export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 
   @Post('checkout')
+  @UseGuards(TurnstileGuard)
+  @Throttle({ default: { limit: 5, ttl: 10 * 60 * 1000 } })
   @ApiOperation({ summary: 'Place an order' })
   checkout(@CurrentUser() user: UserDocument, @Body() dto: CheckoutDto) {
     return this.orderService.checkout(user._id?.toString(), dto);
@@ -75,7 +79,9 @@ export class OrderController {
   }
 
   @Post(':orderId/retry-payment')
-  @ApiOperation({ summary: 'Retry payment or change payment method for an order' })
+  @ApiOperation({
+    summary: 'Retry payment or change payment method for an order',
+  })
   retryPayment(
     @CurrentUser() user: UserDocument,
     @Param('orderId') orderId: string,
