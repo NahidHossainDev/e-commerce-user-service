@@ -150,10 +150,14 @@ export class PhoneAuthService {
       };
       user = await this.userService.create(newUser);
     } else {
+      // Spreading the Mongoose subdocument would carry its internal keys
+      // ($__, _doc) and make the update write back the old values.
+      const currentVerification =
+        (user.verification as any)?.toObject?.() ?? user.verification;
       const updatedUser = {
         accountStatus: AccountStatus.ACTIVE,
         verification: {
-          ...user.verification,
+          ...currentVerification,
           phoneVerified: true,
           phoneVerifiedAt: new Date(),
         },
