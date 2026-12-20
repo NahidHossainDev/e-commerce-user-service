@@ -203,6 +203,7 @@ async function main() {
     await seedDelivery(app);
     await seedCoupon(app);
     await seedHomePage(app, productIds);
+    await seedPolicyPages(app);
     log.log('Done.');
   } finally {
     await app.close();
@@ -371,6 +372,44 @@ async function seedCoupon(app: App) {
   log.log('coupon: created WELCOME10');
 }
 
+const STORE_NAME = process.env.SEED_STORE_NAME || 'E-Commerce';
+
+const PLACEHOLDER_NOTE =
+  '<p><em>Placeholder text. The store owner must replace this page in the admin CMS before launch.</em></p>';
+
+// The storefront footer links to these five slugs (SITE_CONFIG / Footer).
+const POLICY_PAGES = [
+  { slug: 'terms-and-conditions', title: 'Terms and Conditions', body: '<p>The terms that apply when you order from us.</p>' },
+  { slug: 'privacy-policy', title: 'Privacy Policy', body: '<p>How we collect and use your personal information.</p>' },
+  { slug: 'return-policy', title: 'Return Policy', body: '<p>When and how an order can be returned or refunded.</p>' },
+  { slug: 'faq', title: 'FAQ', body: '<p>Answers to common questions about ordering and delivery.</p>' },
+  { slug: 'contact-us', title: 'Contact Us', body: '<p>How to reach us about your order.</p>' },
+];
+
+async function seedPolicyPages(app: App) {
+  const pages = model<CmsPage>(app, CmsPage.name);
+  for (const policy of POLICY_PAGES) {
+    if (await pages.exists({ slug: policy.slug })) {
+      log.log(`cms: ${policy.slug} already exists (left unchanged)`);
+      continue;
+    }
+    const page: any = await app.get(CmsPagesService).create({
+      title: policy.title,
+      slug: policy.slug,
+      type: CmsPageType.CUSTOM,
+      status: CmsPageStatus.PUBLISHED,
+      seo: { title: policy.title, description: policy.title },
+    });
+    await app.get(CmsComponentsService).create(String(page._id), {
+      componentType: CmsComponentType.RICH_TEXT,
+      data: { content: `<h1>${policy.title}</h1>${policy.body}${PLACEHOLDER_NOTE}` },
+      order: 0,
+      isVisible: true,
+    } as any);
+    log.log(`cms: created published placeholder page ${policy.slug}`);
+  }
+}
+
 async function seedHomePage(app: App, productIds: string[]) {
   const pages = model<CmsPage>(app, CmsPage.name);
   if (await pages.exists({ isHomePage: true })) {
@@ -384,7 +423,10 @@ async function seedHomePage(app: App, productIds: string[]) {
     type: CmsPageType.SYSTEM,
     status: CmsPageStatus.PUBLISHED,
     isHomePage: true,
-    seo: { title: 'Home', description: 'Groceries, gadgets and more, delivered.' },
+    seo: {
+      title: `${STORE_NAME} | Online Shop`,
+      description: 'Groceries, gadgets and more, delivered.',
+    },
   });
   const pageId = String(page._id);
   const components = app.get(CmsComponentsService);
@@ -418,7 +460,7 @@ async function seedHomePage(app: App, productIds: string[]) {
       componentType: CmsComponentType.RICH_TEXT,
       data: {
         content:
-          '<h2>Delivery across Bangladesh</h2><p>৳60 inside Dhaka (free over ৳2000), ৳120 elsewhere. Pay with bKash, Nagad, Rocket, card or cash on delivery.</p>',
+          '<h2>Delivery across Bangladesh</h2><p>Pay cash on delivery. Delivery charges and any free-delivery offer are shown at checkout.</p>',
       },
     },
   ];
