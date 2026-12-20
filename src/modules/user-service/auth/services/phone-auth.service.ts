@@ -103,8 +103,8 @@ export class PhoneAuthService {
     };
   }
 
-  async phoneVerify(payload: PhoneVerifyDto) {
-    const { phoneNumber, otp } = payload;
+  /** Checks the OTP for a phone and marks it used. Throws on any failure. */
+  private async consumeOtp(phoneNumber: string, otp: string) {
     const otpHash = generateHash(otp);
 
     const otpRecord = await this.otpModel.findOne({
@@ -129,9 +129,53 @@ export class PhoneAuthService {
       throw new BadRequestException('Invalid OTP');
     }
 
-    // Mark OTP as verified
     otpRecord.verified = true;
     await otpRecord.save();
+  }
+
+  /** A phone already verified on another account cannot be linked again. */
+  private async assertPhoneFreeForUser(userId: string, phoneNumber: string) {
+    const owner = await this.userService.findByPhoneNumber(phoneNumber);
+    if (
+      owner &&
+      owner._id.toString() !== userId &&
+      owner.verification?.phoneVerified
+    ) {
+      throw new BadRequestException('This phone number cannot be used');
+    }
+  }
+
+  /** Logged-in customer asks for an OTP to verify a phone for their account. */
+  async linkPhoneStart(userId: string, payload: PhoneStartDto) {
+    await this.assertPhoneFreeForUser(userId, payload.phoneNumber);
+    return this.phoneStart(payload);
+  }
+
+  /**
+   * Verifies the OTP and attaches the phone to the logged-in account. Unlike
+   * phoneVerify this never creates a user or switches the session.
+   */
+  async linkPhoneVerify(userId: string, payload: PhoneVerifyDto) {
+    await this.assertPhoneFreeForUser(userId, payload.phoneNumber);
+    await this.consumeOtp(payload.phoneNumber, payload.otp);
+
+    const user = await this.userService.findOne(userId);
+    const currentVerification =
+      (user.verification as any)?.toObject?.() ?? user.verification;
+    await this.userService.update(userId, {
+      phoneNumber: payload.phoneNumber,
+      verification: {
+        ...currentVerification,
+        phoneVerified: true,
+        phoneVerifiedAt: new Date(),
+      },
+    } as any);
+    return { message: 'Phone number verified' };
+  }
+
+  async phoneVerify(payload: PhoneVerifyDto) {
+    const { phoneNumber, otp } = payload;
+    await this.consumeOtp(phoneNumber, otp);
 
     // Find or Create User
     let user = await this.userService.findByPhoneNumber(phoneNumber);
