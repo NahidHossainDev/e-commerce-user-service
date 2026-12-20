@@ -1203,6 +1203,10 @@ export class OrderService {
       });
     }
 
+    if (query.needsConfirmation === 'true') {
+      filterQuery['needsConfirmation'] = true;
+    }
+
     // Special handling for nested paymentStatus in remainingFilters if passed as such,
     // but DTO maps it to top level. Let's ensure it maps correctly to billingInfo.paymentStatus
     if (query.paymentStatus) {
