@@ -260,3 +260,18 @@ export class BulkOrderStatusResultDto {
   @ApiProperty() ok: boolean;
   @ApiProperty({ required: false }) error?: string;
 }
+
+/** Public order tracking: the order number plus the delivery phone on the order. */
+export class TrackOrderDto {
+  @ApiProperty({ example: 'ORD-261220-0001' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(40)
+  orderId: string;
+
+  @ApiProperty({ example: '01712345678' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(30)
+  phoneNumber: string;
+}

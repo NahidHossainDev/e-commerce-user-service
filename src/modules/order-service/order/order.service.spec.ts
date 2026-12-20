@@ -255,3 +255,60 @@ describe('OrderService.checkout blocklist', () => {
     ).rejects.toThrow('PASSED');
   });
 });
+
+describe('OrderService.trackOrder', () => {
+  const order = {
+    orderId: 'ORD-261220-0001',
+    status: 'SHIPPED',
+    items: [{ quantity: 2 }, { quantity: 1 }],
+    billingInfo: { payableAmount: 310, paymentMethod: 'COD' },
+    shippingAddress: { phoneNumber: '+8801712345678' },
+    courierName: 'Pathao',
+  };
+  const build = (found: any) => {
+    const lean = jest.fn().mockResolvedValue(found);
+    const findOne = jest.fn().mockReturnValue({
+      select: jest.fn().mockReturnValue({ lean }),
+    });
+    const service = Object.create(OrderService.prototype);
+    service.orderModel = { findOne };
+    return { service, findOne };
+  };
+
+  it('returns the tracking view when the phone matches in any format', async () => {
+    const { service, findOne } = build(order);
+    const res = await service.trackOrder({
+      orderId: ' ord-261220-0001 ',
+      phoneNumber: '01712-345678',
+    });
+    expect(findOne).toHaveBeenCalledWith({ orderId: 'ORD-261220-0001' });
+    expect(res).toMatchObject({
+      orderId: 'ORD-261220-0001',
+      status: 'SHIPPED',
+      courierName: 'Pathao',
+      itemCount: 3,
+      payableAmount: 310,
+    });
+    expect(res).not.toHaveProperty('shippingAddress');
+  });
+
+  it('gives the same not-found answer for a wrong phone and an unknown order', async () => {
+    const wrongPhone = build(order).service.trackOrder({
+      orderId: 'ORD-261220-0001',
+      phoneNumber: '01999999999',
+    });
+    const unknown = build(null).service.trackOrder({
+      orderId: 'ORD-0',
+      phoneNumber: '01712345678',
+    });
+    await expect(wrongPhone).rejects.toThrow('We could not find an order');
+    await expect(unknown).rejects.toThrow('We could not find an order');
+  });
+
+  it('rejects an order that has no delivery phone on record', async () => {
+    const { service } = build({ ...order, shippingAddress: undefined });
+    await expect(
+      service.trackOrder({ orderId: 'ORD-261220-0001', phoneNumber: '' }),
+    ).rejects.toThrow('We could not find an order');
+  });
+});

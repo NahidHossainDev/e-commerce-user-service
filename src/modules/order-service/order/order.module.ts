@@ -11,16 +11,14 @@ import {
 } from 'src/modules/user-service/address/address.schema';
 import { User, UserSchema } from 'src/modules/user-service/user/user.schema';
 import { AdminOrderController, OrderController } from './controller';
+import { OrderTrackingController } from './controller/order-tracking.controller';
 import { OrderAuditService } from './order-audit.service';
 import { OrderService } from './order.service';
 import {
   OrderAuditLog,
   OrderAuditLogSchema,
 } from './schemas/order-audit-log.schema';
-import {
-  Refund,
-  RefundSchema,
-} from '../refund/schemas/refund.schema';
+import { Refund, RefundSchema } from '../refund/schemas/refund.schema';
 import { Order, OrderSchema } from './schemas/order.schema';
 
 @Module({
@@ -38,7 +36,7 @@ import { Order, OrderSchema } from './schemas/order.schema';
     DeliveryConfigModule,
     WalletModule,
   ],
-  controllers: [OrderController, AdminOrderController],
+  controllers: [OrderController, OrderTrackingController, AdminOrderController],
   providers: [OrderService, OrderAuditService],
   exports: [OrderService],
 })
