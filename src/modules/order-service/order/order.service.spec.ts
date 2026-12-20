@@ -1,3 +1,4 @@
+import { BLOCKED_ORDER_MESSAGE } from '../blocklist/blocklist.service';
 // uuid ships ESM only, which jest does not transform here.
 jest.mock('uuid', () => ({ v7: () => 'uuid', validate: () => true }));
 
@@ -203,6 +204,9 @@ describe('OrderService.checkout blocklist', () => {
       {} as any,
       {} as any,
     );
+    (service as any).assertCheckoutLimits = jest
+      .fn()
+      .mockResolvedValue(undefined);
     // stop right after the blocklist check when allowed
     (service as any).calculateBilling = jest
       .fn()
@@ -253,5 +257,57 @@ describe('OrderService.checkout blocklist', () => {
     await expect(
       service.checkout(UID, { addressId: OID } as any),
     ).rejects.toThrow('PASSED');
+  });
+});
+
+describe('OrderService.assertCheckoutLimits', () => {
+  const build = (counts: Record<string, number>) => {
+    const countDocuments = jest.fn((filter: any) => {
+      if (filter.status) return Promise.resolve(counts.open ?? 0);
+      if (filter['orderMeta.phoneKey'])
+        return Promise.resolve(counts.phone ?? 0);
+      if (filter['orderMeta.addressKey'])
+        return Promise.resolve(counts.address ?? 0);
+      if (filter['orderMeta.ip']) return Promise.resolve(counts.ip ?? 0);
+      return Promise.resolve(counts.user ?? 0);
+    });
+    const service = Object.create(OrderService.prototype);
+    service.orderModel = { countDocuments };
+    return { service, countDocuments };
+  };
+  const meta = {
+    ip: '1.2.3.4',
+    phoneKey: '01712345678',
+    addressKey: 'road 1 dhaka',
+  };
+
+  it('lets an order through when every counter is under its cap', async () => {
+    const { service } = build({
+      open: 4,
+      user: 4,
+      phone: 2,
+      address: 2,
+      ip: 4,
+    });
+    await expect(
+      service.assertCheckoutLimits(UID, meta),
+    ).resolves.toBeUndefined();
+  });
+
+  it('rejects when the phone already ordered 3 times today', async () => {
+    const { service } = build({ phone: 3 });
+    await expect(service.assertCheckoutLimits(UID, meta)).rejects.toThrow(
+      BLOCKED_ORDER_MESSAGE,
+    );
+  });
+
+  it('skips the IP counter when the IP is unknown', async () => {
+    const { service, countDocuments } = build({ ip: 99 });
+    await expect(
+      service.assertCheckoutLimits(UID, { ...meta, ip: undefined }),
+    ).resolves.toBeUndefined();
+    expect(countDocuments).not.toHaveBeenCalledWith(
+      expect.objectContaining({ 'orderMeta.ip': expect.anything() }),
+    );
   });
 });
