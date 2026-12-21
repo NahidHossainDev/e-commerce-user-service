@@ -1,3 +1,5 @@
+import { Throttle } from '@nestjs/throttler';
+import { TurnstileGuard } from 'src/common/guards/turnstile.guard';
 import {
   Body,
   Controller,
@@ -31,6 +33,8 @@ export class OrderController {
   constructor(private readonly orderService: OrderService) {}
 
   @Post('checkout')
+  @UseGuards(TurnstileGuard)
+  @Throttle({ default: { limit: 5, ttl: 10 * 60 * 1000 } })
   @ApiOperation({ summary: 'Place an order' })
   checkout(
     @CurrentUser() user: UserDocument,

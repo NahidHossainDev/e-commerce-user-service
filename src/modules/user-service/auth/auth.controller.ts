@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
+import { TurnstileGuard } from 'src/common/guards/turnstile.guard';
 import { ClientIpThrottlerGuard } from 'src/common/guards/client-ip-throttler.guard';
 import { Response } from 'express';
 import { CurrentUser } from '../../../common/decorators/current-user.decorator';
@@ -58,6 +59,8 @@ export class AuthController {
   // ---------------------------------------------------------------------------
 
   @Post('register')
+  @UseGuards(TurnstileGuard)
+  @Throttle({ default: { limit: 5, ttl: 60 * 60 * 1000 } })
   @ApiOperation({ summary: 'Register a new user' })
   @ApiWrappedResponse({
     status: 201,
@@ -75,7 +78,8 @@ export class AuthController {
   // ---------------------------------------------------------------------------
 
   @Post('login')
-  // @Throttle({ default: { limit: 5, ttl: 60000 } })
+  @UseGuards(TurnstileGuard)
+  @Throttle({ default: { limit: 10, ttl: 15 * 60 * 1000 } })
   @ApiOperation({ summary: 'Login with email/phone and password' })
   @ApiWrappedResponse({
     status: 200,
@@ -176,6 +180,7 @@ export class AuthController {
   // ---------------------------------------------------------------------------
 
   @Post('forgot-password')
+  @UseGuards(TurnstileGuard)
   @Throttle({ default: { limit: 3, ttl: 60000 } })
   @ApiOperation({ summary: 'Request password reset token via email' })
   @ApiWrappedResponse({
@@ -242,6 +247,7 @@ export class AuthController {
   // ---------------------------------------------------------------------------
 
   @Post('phone/start')
+  @UseGuards(TurnstileGuard)
   @Throttle({ default: { limit: 3, ttl: 60000 } })
   @ApiOperation({ summary: 'Request an OTP to the given phone number' })
   @ApiWrappedResponse({
@@ -300,6 +306,8 @@ export class AuthController {
   }
 
   @Post('phone/resend')
+  @UseGuards(TurnstileGuard)
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
   @ApiOperation({ summary: 'Resend OTP to the given phone number' })
   @ApiWrappedResponse({
     status: 200,
