@@ -137,9 +137,7 @@ export class AuthController {
     description: 'New access token and rotated refresh token.',
     type: AuthTokensResponseDto,
   })
-  async refresh(
-    @Body() dto: RefreshTokenDto,
-  ): Promise<AuthTokensResponseDto> {
+  async refresh(@Body() dto: RefreshTokenDto): Promise<AuthTokensResponseDto> {
     return await this.authService.refreshTokens(dto.refreshToken);
   }
 
@@ -267,6 +265,38 @@ export class AuthController {
   ): Promise<AuthResponseDto> {
     const result = await this.phoneAuthService.phoneVerify(phoneVerifyDto);
     return result;
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Post('phone/link/start')
+  @Throttle({ default: { limit: 3, ttl: 60000 } })
+  @ApiOperation({
+    summary: 'Logged-in user: request an OTP to verify a phone for the account',
+  })
+  async linkPhoneStart(
+    @CurrentUser() user: UserDocument,
+    @Body() dto: PhoneStartDto,
+  ): Promise<MessageResponseDto> {
+    return await this.phoneAuthService.linkPhoneStart(user._id.toString(), dto);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @Post('phone/link/verify')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  @ApiOperation({
+    summary:
+      'Logged-in user: verify the OTP and attach the phone to the account',
+  })
+  async linkPhoneVerify(
+    @CurrentUser() user: UserDocument,
+    @Body() dto: PhoneVerifyDto,
+  ): Promise<MessageResponseDto> {
+    return await this.phoneAuthService.linkPhoneVerify(
+      user._id.toString(),
+      dto,
+    );
   }
 
   @Post('phone/resend')

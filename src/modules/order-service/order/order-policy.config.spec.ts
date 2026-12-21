@@ -3,6 +3,7 @@ import { PaymentMethod } from 'src/common/interface';
 import {
   assertOrderAmountsAllowed,
   assertPaymentMethodAllowed,
+  assertPhoneVerifiedForFirstOrder,
 } from './order-policy.config';
 
 describe('order policy', () => {
@@ -66,5 +67,31 @@ describe('order policy', () => {
         BadRequestException,
       );
     });
+  });
+});
+
+describe('assertPhoneVerifiedForFirstOrder', () => {
+  const original = process.env.REQUIRE_VERIFIED_PHONE;
+  afterEach(() => {
+    if (original === undefined) delete process.env.REQUIRE_VERIFIED_PHONE;
+    else process.env.REQUIRE_VERIFIED_PHONE = original;
+  });
+
+  it('does nothing while the flag is off', () => {
+    delete process.env.REQUIRE_VERIFIED_PHONE;
+    expect(() => assertPhoneVerifiedForFirstOrder(false, false)).not.toThrow();
+  });
+
+  it('rejects an unverified first-time customer when on', () => {
+    process.env.REQUIRE_VERIFIED_PHONE = 'true';
+    expect(() => assertPhoneVerifiedForFirstOrder(false, false)).toThrow(
+      BadRequestException,
+    );
+  });
+
+  it('allows a verified phone or a returning customer when on', () => {
+    process.env.REQUIRE_VERIFIED_PHONE = 'true';
+    expect(() => assertPhoneVerifiedForFirstOrder(true, false)).not.toThrow();
+    expect(() => assertPhoneVerifiedForFirstOrder(false, true)).not.toThrow();
   });
 });

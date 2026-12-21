@@ -15,6 +15,22 @@ export const ORDER_POLICY = {
 export const allowOnlinePayments = (): boolean =>
   process.env.ALLOW_ONLINE_PAYMENTS === 'true';
 
+/** When true, a customer's first order needs a phone verified by OTP. */
+export const requireVerifiedPhone = (): boolean =>
+  process.env.REQUIRE_VERIFIED_PHONE === 'true';
+
+export const PHONE_VERIFICATION_REQUIRED_MESSAGE =
+  'Please verify your phone number before placing your first order';
+
+/** Throws unless the phone is verified or the customer already has an order. */
+export function assertPhoneVerifiedForFirstOrder(
+  phoneVerified: boolean,
+  hasPriorOrder: boolean,
+): void {
+  if (!requireVerifiedPhone() || phoneVerified || hasPriorOrder) return;
+  throw new BadRequestException(PHONE_VERIFICATION_REQUIRED_MESSAGE);
+}
+
 export function assertPaymentMethodAllowed(method: PaymentMethod): void {
   if (method !== PaymentMethod.COD && !allowOnlinePayments()) {
     throw new BadRequestException(

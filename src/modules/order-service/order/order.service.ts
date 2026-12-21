@@ -87,6 +87,8 @@ import {
   allowOnlinePayments,
   assertOrderAmountsAllowed,
   assertPaymentMethodAllowed,
+  assertPhoneVerifiedForFirstOrder,
+  requireVerifiedPhone,
 } from './order-policy.config';
 import {
   orderFilterableFields,
@@ -315,6 +317,18 @@ export class OrderService {
       PaymentMethod.COD;
     assertPaymentMethodAllowed(paymentMethod);
     const online = allowOnlinePayments();
+
+    if (requireVerifiedPhone()) {
+      const [account, priorOrder] = await Promise.all([
+        this.userModel.findById(userId).select('verification').lean(),
+        // userId is declared as Types.ObjectId (Mixed), so Mongoose won't cast a string.
+        this.orderModel.exists({ userId: new Types.ObjectId(userId) }),
+      ]);
+      assertPhoneVerifiedForFirstOrder(
+        !!account?.verification?.phoneVerified,
+        !!priorOrder,
+      );
+    }
 
     // Fake-order defence: neutral message, never reveal what matched.
     const blocked = await this.blocklistService.isBlocked({
