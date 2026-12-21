@@ -102,6 +102,16 @@ export class OrderAdminNote {
   createdAt: Date;
 }
 
+@Schema({ _id: false })
+export class OrderMeta {
+  @Prop() ip?: string;
+  @Prop() userAgent?: string;
+  /** Normalised delivery phone (01XXXXXXXXX), for the per-phone daily cap. */
+  @Prop() phoneKey?: string;
+  /** Normalised delivery address key, for the per-address cap and sharing flag. */
+  @Prop() addressKey?: string;
+}
+
 @Schema({ timestamps: true, collection: 'orders' })
 export class Order {
   @Prop({ required: true, unique: true })
@@ -164,6 +174,18 @@ export class Order {
   @Prop({ default: 0, min: 0 })
   totalRefundedAmount: number;
 
+  /** Where the order came from. Orders placed before this existed don't have it. */
+  @Prop({ type: OrderMeta })
+  orderMeta?: OrderMeta;
+
+  /** Why the order looks risky (OrderRiskFlag values), set at checkout. */
+  @Prop({ type: [String], default: [] })
+  riskFlags: string[];
+
+  /** True when any risk flag is set: call the customer before confirming. */
+  @Prop({ default: false, index: true })
+  needsConfirmation: boolean;
+
   @Prop({ required: false })
   note?: string;
 
@@ -189,6 +211,11 @@ export class Order {
 
 export const OrderSchema = SchemaFactory.createForClass(Order);
 OrderSchema.index({ createdAt: -1 });
+// Daily abuse counters (see order-limits.ts).
+OrderSchema.index({ 'orderMeta.phoneKey': 1, placedAt: -1 });
+OrderSchema.index({ 'orderMeta.addressKey': 1, placedAt: -1 });
+OrderSchema.index({ 'orderMeta.ip': 1, placedAt: -1 });
+OrderSchema.index({ userId: 1, placedAt: -1 });
 // COD report: per-day lookups by outcome date. Partial: most orders have none.
 for (const field of ['deliveredAt', 'deliveryFailedAt', 'cancelledAt']) {
   OrderSchema.index(

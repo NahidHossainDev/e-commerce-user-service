@@ -54,6 +54,14 @@ export class OrderQueryOptions extends QueryOptions {
   @IsOptional()
   @IsIn(['newest', 'oldest'])
   sort?: 'newest' | 'oldest';
+
+  @ApiPropertyOptional({
+    enum: ['true'],
+    description: 'Only orders flagged for a confirmation call (admin queue)',
+  })
+  @IsOptional()
+  @IsIn(['true'])
+  needsConfirmation?: 'true';
 }
 
 /** GET /admin/orders/reports/cod: inclusive Asia/Dhaka calendar days. */

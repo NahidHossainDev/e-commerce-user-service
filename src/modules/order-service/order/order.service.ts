@@ -84,6 +84,16 @@ import {
 } from './dto/order.query-options.dto';
 import { DHAKA_TZ, dhakaRange, dhakaStartOfDay } from './order-time.util';
 import {
+  assertWithinOrderLimits,
+  computeRiskFlags,
+  ORDER_LIMITS,
+  OPEN_ORDER_STATUSES,
+} from './order-limits';
+import {
+  normalizeAddress,
+  normalizePhone,
+} from '../blocklist/blocklist.normalize';
+import {
   allowOnlinePayments,
   assertOrderAmountsAllowed,
   assertPaymentMethodAllowed,
@@ -184,7 +194,8 @@ export class OrderService {
     @InjectModel(User.name) private readonly userModel: Model<UserDocument>,
     private readonly blocklistService: BlocklistService,
     private readonly audit: OrderAuditService,
-    @InjectModel(Refund.name) private readonly refundModel: Model<RefundDocument>,
+    @InjectModel(Refund.name)
+    private readonly refundModel: Model<RefundDocument>,
   ) {}
 
   /**
@@ -270,7 +281,93 @@ export class OrderService {
     };
   }
 
-  async checkout(userId: string, payload: CheckoutDto): Promise<OrderDocument> {
+  /** Abuse caps: open orders per user, daily orders per user/phone/address/IP. */
+  private async assertCheckoutLimits(
+    userId: string,
+    meta: { ip?: string; phoneKey?: string; addressKey?: string },
+  ) {
+    const uid = new Types.ObjectId(userId);
+    const since = dhakaStartOfDay(new Date());
+    const today = { placedAt: { $gte: since } };
+    const [openOrders, userToday, phoneToday, addressToday, ipToday] =
+      await Promise.all([
+        this.orderModel.countDocuments({
+          userId: uid,
+          status: { $in: OPEN_ORDER_STATUSES },
+        }),
+        this.orderModel.countDocuments({ userId: uid, ...today }),
+        meta.phoneKey
+          ? this.orderModel.countDocuments({
+              'orderMeta.phoneKey': meta.phoneKey,
+              ...today,
+            })
+          : 0,
+        meta.addressKey
+          ? this.orderModel.countDocuments({
+              'orderMeta.addressKey': meta.addressKey,
+              ...today,
+            })
+          : 0,
+        meta.ip
+          ? this.orderModel.countDocuments({
+              'orderMeta.ip': meta.ip,
+              ...today,
+            })
+          : undefined,
+      ]);
+    assertWithinOrderLimits({
+      openOrders,
+      userToday,
+      phoneToday,
+      addressToday,
+      ipToday,
+    });
+  }
+
+  /** Risk flags for the confirmation queue. Never blocks the order. */
+  private async computeCheckoutRisk(
+    userId: string,
+    meta: { phoneKey?: string; addressKey?: string },
+    payableAmount: number,
+  ): Promise<string[]> {
+    const uid = new Types.ObjectId(userId);
+    const sharedSince = new Date(
+      Date.now() - ORDER_LIMITS.sharedAddressDays * 24 * 3600 * 1000,
+    );
+    const [account, priorOrders, previousFailures, otherUsersAtAddress] =
+      await Promise.all([
+        this.userModel.findById(userId).select('verification createdAt').lean(),
+        this.orderModel.countDocuments({ userId: uid }),
+        this.orderModel.countDocuments({
+          status: OrderStatus.DELIVERY_FAILED,
+          $or: [
+            { userId: uid },
+            ...(meta.phoneKey ? [{ 'orderMeta.phoneKey': meta.phoneKey }] : []),
+          ],
+        }),
+        meta.addressKey
+          ? this.orderModel.countDocuments({
+              'orderMeta.addressKey': meta.addressKey,
+              userId: { $ne: uid },
+              placedAt: { $gte: sharedSince },
+            })
+          : 0,
+      ]);
+    return computeRiskFlags({
+      payableAmount,
+      priorOrders,
+      accountCreatedAt: (account as any)?.createdAt,
+      phoneVerified: !!account?.verification?.phoneVerified,
+      previousFailures,
+      otherUsersAtAddress,
+    });
+  }
+
+  async checkout(
+    userId: string,
+    payload: CheckoutDto,
+    meta: { ip?: string; userAgent?: string } = {},
+  ): Promise<OrderDocument> {
     const cart = payload.selectedItems
       ? await this.cartService.selectExactly(userId, payload.selectedItems)
       : await this.cartService.getCartDocument(userId);
@@ -340,6 +437,20 @@ export class OrderService {
     });
     if (blocked) throw new BadRequestException(BLOCKED_ORDER_MESSAGE);
 
+    const phoneKey = normalizePhone(addressResult.address?.phoneNumber);
+    const addressKey = normalizeAddress({
+      street: addressResult.address?.street,
+      city: addressResult.address?.city,
+      postalCode: addressResult.address?.postalCode,
+    });
+    const orderMeta = {
+      ip: meta.ip,
+      userAgent: meta.userAgent?.slice(0, 300),
+      phoneKey: phoneKey || undefined,
+      addressKey: addressKey || undefined,
+    };
+    await this.assertCheckoutLimits(userId, orderMeta);
+
     const billingInfo = await this.calculateBilling(
       cart,
       coupon,
@@ -350,6 +461,11 @@ export class OrderService {
       billingInfo.couponDiscount,
       billingInfo.payableAmount,
       paymentMethod,
+    );
+    const riskFlags = await this.computeCheckoutRisk(
+      userId,
+      orderMeta,
+      billingInfo.payableAmount,
     );
 
     const session = await this.connection.startSession();
@@ -393,6 +509,9 @@ export class OrderService {
           paymentMethod,
         },
         placedAt: new Date(),
+        orderMeta,
+        riskFlags,
+        needsConfirmation: riskFlags.length > 0,
         note: payload.note,
       });
 
@@ -1096,6 +1215,10 @@ export class OrderService {
           }
         }
       });
+    }
+
+    if (query.needsConfirmation === 'true') {
+      filterQuery['needsConfirmation'] = true;
     }
 
     // Special handling for nested paymentStatus in remainingFilters if passed as such,

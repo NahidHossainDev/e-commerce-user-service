@@ -6,8 +6,10 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import type { Request } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from 'src/common/decorators';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
@@ -30,8 +32,15 @@ export class OrderController {
 
   @Post('checkout')
   @ApiOperation({ summary: 'Place an order' })
-  checkout(@CurrentUser() user: UserDocument, @Body() dto: CheckoutDto) {
-    return this.orderService.checkout(user._id?.toString(), dto);
+  checkout(
+    @CurrentUser() user: UserDocument,
+    @Body() dto: CheckoutDto,
+    @Req() req: Request,
+  ) {
+    return this.orderService.checkout(user._id?.toString(), dto, {
+      ip: req.ip,
+      userAgent: req.headers['user-agent'],
+    });
   }
 
   @Get()
@@ -75,7 +84,9 @@ export class OrderController {
   }
 
   @Post(':orderId/retry-payment')
-  @ApiOperation({ summary: 'Retry payment or change payment method for an order' })
+  @ApiOperation({
+    summary: 'Retry payment or change payment method for an order',
+  })
   retryPayment(
     @CurrentUser() user: UserDocument,
     @Param('orderId') orderId: string,
