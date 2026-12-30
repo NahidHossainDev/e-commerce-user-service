@@ -1,0 +1,11 @@
+# Files never uploaded to Cloud Build (gcloud run deploy --source / gcloud builds submit)
+.git
+.gitignore
+node_modules
+dist
+coverage
+*.log
+.env
+.env.*
+!.env.example
+env.*.yaml
