@@ -55,5 +55,9 @@ pids
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# Cloud Run env files (contain secrets)
+env.*.yaml
+
 # Build output (built by the Dockerfile / CI, never committed)
 /dist
