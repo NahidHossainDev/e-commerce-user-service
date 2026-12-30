@@ -1,0 +1,52 @@
+# Cloud Run service spec for the API (asia-southeast1). Apply with:
+#   gcloud run services replace deploy/cloud-run.service.yaml --region asia-southeast1
+# Replace the IMAGE and PROJECT placeholders first. Secrets come from Secret
+# Manager (never put values here); see deploy/README.md for the full list.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: ecommerce-api
+  annotations:
+    run.googleapis.com/ingress: all
+spec:
+  template:
+    metadata:
+      annotations:
+        # Cost guard: the cap bounds spend and DB connections under attack.
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "3"
+        # CPU only while a request is being handled.
+        run.googleapis.com/cpu-throttling: "true"
+        run.googleapis.com/startup-cpu-boost: "true"
+    spec:
+      containerConcurrency: 40
+      timeoutSeconds: 30
+      containers:
+        - image: asia-southeast1-docker.pkg.dev/PROJECT/ecommerce/api:IMAGE
+          ports:
+            - containerPort: 5500
+          resources:
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          startupProbe:
+            httpGet:
+              path: /api/v1/health
+            periodSeconds: 5
+            failureThreshold: 12
+          env:
+            - name: NODE_ENV
+              value: production
+            # ALLOW_ONLINE_PAYMENTS must stay unset (COD-only launch).
+            - name: ALLOWED_ORIGINS
+              value: https://ADMIN_ORIGIN,https://SHOP_ORIGIN
+            - name: FRONTEND_APP_URL
+              value: https://SHOP_ORIGIN
+            - name: FRONTEND_URL
+              value: https://SHOP_ORIGIN
+            - name: DATABASE_URL
+              valueFrom: { secretKeyRef: { name: ecommerce-database-url, key: latest } }
+            - name: JWT_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: ecommerce-jwt-secret, key: latest } }
+            - name: INTERNAL_PROXY_SECRET
+              valueFrom: { secretKeyRef: { name: ecommerce-internal-proxy-secret, key: latest } }
