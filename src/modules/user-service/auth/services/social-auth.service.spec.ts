@@ -144,16 +144,25 @@ describe('SocialAuthService', () => {
       expect(t.saved).toHaveLength(0);
     });
 
-    it.each([true, false])(
-      'creates a new account with emailVerified %p',
+    it('creates a new account with a verified email', async () => {
+      const t = setup(null, verified);
+      await t.google();
+      const [[created]] = t.create.mock.calls as [
+        [{ verification: Record<string, unknown> }],
+      ];
+      expect(created.verification).toMatchObject({
+        emailVerified: true,
+        emailVerifiedAt: expect.any(Date),
+      });
+    });
+
+    it.each([false, undefined, 'true'])(
+      'refuses to create an account when email_verified is %p',
       async (email_verified) => {
         const t = setup(null, { email_verified });
-        await t.google();
-        const [[created]] = t.create.mock.calls as [
-          [{ verification: Record<string, unknown> }],
-        ];
-        expect(created.verification.emailVerified).toBe(email_verified);
-        expect('emailVerifiedAt' in created.verification).toBe(email_verified);
+        await expect(t.google()).rejects.toThrow(UnauthorizedException);
+        expect(t.create).not.toHaveBeenCalled();
+        expect(t.issueTokens).not.toHaveBeenCalled();
       },
     );
   });

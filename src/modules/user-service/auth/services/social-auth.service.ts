@@ -212,6 +212,12 @@ export class SocialAuthService {
       }
       await this.userService.update(user._id.toString(), updates);
     } else {
+      if (!googleProfile.emailVerified) {
+        this.logger.warn('Refused to sign up an unverified Google email');
+        throw new UnauthorizedException(
+          'Your Google email is not verified. Verify it with Google first.',
+        );
+      }
       const newUser = {
         email,
         password: generateRandomPassword(),
@@ -223,10 +229,8 @@ export class SocialAuthService {
         provider: AuthProvider.GOOGLE,
         accountStatus: AccountStatus.ACTIVE,
         verification: {
-          emailVerified: googleProfile.emailVerified,
-          ...(googleProfile.emailVerified
-            ? { emailVerifiedAt: new Date() }
-            : {}),
+          emailVerified: true,
+          emailVerifiedAt: new Date(),
           phoneVerified: false,
         },
         socialData: {
