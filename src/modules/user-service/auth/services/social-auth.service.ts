@@ -181,22 +181,34 @@ export class SocialAuthService {
       lastName: family_name,
       avatarUrl: picture,
       locale,
-      emailVerified: Boolean(email_verified),
+      emailVerified: email_verified === true,
       syncedAt: new Date(),
     };
 
-    let user = await this.userService.findByEmail(email);
+    let user = await this.userService.findByEmail(email, true);
     if (user) {
       const updates: any = {
         'socialData.google': googleProfile,
       };
+      if (!googleProfile.emailVerified && user.googleId !== googleId) {
+        this.logger.warn('Refused to link an unverified Google email');
+        throw new UnauthorizedException(
+          'Your Google email is not verified. Verify it with Google or log in with your password.',
+        );
+      }
       if (!user.googleId) {
         updates.googleId = googleId;
         updates.provider = AuthProvider.GOOGLE;
-        updates.verification = this.withEmailVerified(user.verification);
       }
       if (!user.profile?.imageUrl && picture) {
         updates['profile.imageUrl'] = picture;
+      }
+      if (googleProfile.emailVerified) {
+        await this.activatePendingAccount(user);
+        if (!user.verification?.emailVerified) {
+          updates['verification.emailVerified'] = true;
+          updates['verification.emailVerifiedAt'] = new Date();
+        }
       }
       await this.userService.update(user._id.toString(), updates);
     } else {
@@ -211,8 +223,10 @@ export class SocialAuthService {
         provider: AuthProvider.GOOGLE,
         accountStatus: AccountStatus.ACTIVE,
         verification: {
-          emailVerified: true,
-          emailVerifiedAt: new Date(),
+          emailVerified: googleProfile.emailVerified,
+          ...(googleProfile.emailVerified
+            ? { emailVerifiedAt: new Date() }
+            : {}),
           phoneVerified: false,
         },
         socialData: {
@@ -310,7 +324,6 @@ export class SocialAuthService {
       if (!user.facebookId) {
         updates.facebookId = facebookId;
         updates.provider = AuthProvider.FACEBOOK;
-        updates.verification = this.withEmailVerified(user.verification);
       }
       if (!user.profile?.imageUrl && fbAvatarUrl) {
         updates['profile.imageUrl'] = fbAvatarUrl;
@@ -328,8 +341,8 @@ export class SocialAuthService {
         provider: AuthProvider.FACEBOOK,
         accountStatus: AccountStatus.ACTIVE,
         verification: {
-          emailVerified: true,
-          emailVerifiedAt: new Date(),
+          // Facebook does not say whether the email is confirmed.
+          emailVerified: false,
           phoneVerified: false,
         },
         socialData: {
@@ -343,14 +356,22 @@ export class SocialAuthService {
   }
 
   /**
-   * Spreading the Mongoose subdocument would carry its internal keys ($__, _doc)
-   * and make the update write back the old values.
+   * The provider proved who owns the email, so an unverified sign-up can be
+   * activated. Whoever registered it may not be the owner: their password and
+   * session must stop working. `userService.update` drops `password`, so this
+   * saves the document.
    */
-  private withEmailVerified(verification: UserDocument['verification']) {
-    const subdoc = verification as UserDocument['verification'] & {
-      toObject?: () => UserDocument['verification'];
-    };
-    return { ...(subdoc?.toObject?.() ?? subdoc), emailVerified: true };
+  private async activatePendingAccount(user: UserDocument) {
+    if (
+      user.accountStatus !== AccountStatus.PENDING_VERIFICATION ||
+      user.isDeleted
+    ) {
+      return;
+    }
+    user.password = generateRandomPassword();
+    user.set('security.refreshTokenHash', undefined);
+    user.accountStatus = AccountStatus.ACTIVE;
+    await user.save();
   }
 
   private async verifyGoogleToken(token: string) {
