@@ -34,7 +34,10 @@ export class ProductEventsController {
       return this.createUnavailableResult(productId, 'Product not found or inactive');
     }
 
-    let price = { ...product.price };
+    // Spreading the Mongoose subdocument would copy its internals ($__, _doc),
+    // not basePrice etc., so variant pricing would compute NaN.
+    const subdoc = product.price as Price & { toObject?: () => Price };
+    let price: Price = subdoc?.toObject?.() ?? { ...subdoc };
     let availableStock = product.stock;
 
     if (variantSku) {
