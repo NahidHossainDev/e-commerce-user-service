@@ -1,12 +1,23 @@
-import { UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  UnauthorizedException,
+} from '@nestjs/common';
+import axios from 'axios';
 import { model, Types } from 'mongoose';
 import { AccountStatus, UserSchema } from '../../user/user.schema';
 import { UserService } from '../../user/user.service';
 import { AuthService } from './auth.service';
 import { SocialAuthService } from './social-auth.service';
+import { config } from 'src/config';
 
 jest.mock('src/config', () => ({
-  config: { social: { google: {}, facebook: {} } },
+  config: {
+    social: {
+      google: {},
+      facebook: { appId: 'app-1', appSecret: 'secret-1' },
+    },
+  },
 }));
 
 const UserModel = model('SocialSpecUser', UserSchema);
@@ -15,6 +26,7 @@ describe('SocialAuthService', () => {
   const setup = (
     account: Record<string, unknown> | null,
     profile: Record<string, unknown> = {},
+    linkedByFacebookId = false,
   ) => {
     const user =
       account &&
@@ -45,6 +57,8 @@ describe('SocialAuthService', () => {
     const service = new SocialAuthService(
       {
         findByEmail: () => Promise.resolve(user),
+        findByFacebookId: () =>
+          Promise.resolve(linkedByFacebookId ? user : null),
         update,
         create,
       } as unknown as UserService,
@@ -159,15 +173,20 @@ describe('SocialAuthService', () => {
   });
 
   describe('Facebook (no verification signal)', () => {
-    it('neither verifies nor activates an existing account', async () => {
+    it('refuses to link an existing account by email', async () => {
       const t = setup({ accountStatus: AccountStatus.PENDING_VERIFICATION });
-      await t.facebook();
+      await expect(t.facebook()).rejects.toThrow(ConflictException);
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.create).not.toHaveBeenCalled();
       expect(t.saved).toHaveLength(0);
-      expect(Object.keys(updatesOf(t.update)).sort()).toEqual([
-        'facebookId',
-        'provider',
-        'socialData.facebook',
-      ]);
+      expect(t.issueTokens).not.toHaveBeenCalled();
+    });
+
+    it('logs in the account already linked to the Facebook id', async () => {
+      const t = setup({ facebookId: 's' }, { email: undefined }, true);
+      await t.facebook();
+      expect(Object.keys(updatesOf(t.update))).toEqual(['socialData.facebook']);
+      expect(t.issueTokens).toHaveBeenCalled();
     });
 
     it('creates a new account with an unverified email', async () => {
@@ -177,6 +196,67 @@ describe('SocialAuthService', () => {
         [{ verification: Record<string, unknown> }],
       ];
       expect(created.verification.emailVerified).toBe(false);
+    });
+  });
+
+  describe('Facebook token check', () => {
+    const service = new SocialAuthService(
+      {} as UserService,
+      {} as AuthService,
+    );
+    const verify = () =>
+      (
+        service as unknown as {
+          verifyFacebookToken: (token: string) => Promise<unknown>;
+        }
+      ).verifyFacebookToken('user-token');
+    const graph = (debug: Record<string, unknown>) =>
+      jest
+        .spyOn(axios, 'get')
+        .mockImplementation((url) =>
+          Promise.resolve(
+            url.endsWith('/debug_token')
+              ? { data: { data: debug } }
+              : { data: { id: 's' } },
+          ),
+        );
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      config.social.facebook.appSecret = 'secret-1';
+    });
+
+    it('accepts a valid token of this app', async () => {
+      const get = graph({ is_valid: true, app_id: 'app-1' });
+      await expect(verify()).resolves.toEqual({ id: 's' });
+      expect(get).toHaveBeenCalledWith(
+        'https://graph.facebook.com/debug_token',
+        {
+          params: {
+            input_token: 'user-token',
+            access_token: 'app-1|secret-1',
+          },
+        },
+      );
+    });
+
+    it.each([
+      { is_valid: true, app_id: 'another-app' },
+      { is_valid: false, app_id: 'app-1' },
+      {},
+    ])('rejects %p without reading the profile', async (debug) => {
+      const get = graph(debug);
+      await expect(verify()).resolves.toBeNull();
+      expect(get).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses token login when the app secret is not configured', async () => {
+      config.social.facebook.appSecret = '';
+      const get = jest.spyOn(axios, 'get');
+      await expect(
+        service.facebookLogin({ facebookAccessToken: 't' }),
+      ).rejects.toThrow(BadRequestException);
+      expect(get).not.toHaveBeenCalled();
     });
   });
 });

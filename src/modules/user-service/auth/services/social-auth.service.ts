@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   UnauthorizedException,
@@ -243,15 +244,14 @@ export class SocialAuthService {
     const { facebookAccessToken, code, redirectUri } = payload;
     let fbUser: any = null;
 
+    // Both are needed to check which app a token was issued to.
+    const { appId, appSecret } = config.social.facebook;
+    if (!appId || !appSecret) {
+      this.logger.error('FACEBOOK_APP_ID or FACEBOOK_APP_SECRET is missing');
+      throw new BadRequestException('Facebook login is not configured.');
+    }
+
     if (code) {
-      const appId = config.social.facebook.appId;
-      const appSecret = config.social.facebook.appSecret;
-      if (!appSecret) {
-        this.logger.error('FACEBOOK_APP_SECRET is missing in backend .env');
-        throw new BadRequestException(
-          'Facebook App Secret is missing. Please set FACEBOOK_APP_SECRET in backend .env',
-        );
-      }
       const effectiveRedirectUri =
         redirectUri ||
         config.social.facebook.callbackUrl ||
@@ -261,11 +261,9 @@ export class SocialAuthService {
         const params = new URLSearchParams({
           client_id: appId,
           redirect_uri: effectiveRedirectUri,
+          client_secret: appSecret,
           code,
         });
-        if (appSecret) {
-          params.set('client_secret', appSecret);
-        }
 
         const tokenRes = await axios.get(
           `https://graph.facebook.com/v21.0/oauth/access_token?${params.toString()}`,
@@ -302,12 +300,6 @@ export class SocialAuthService {
     const { email, name, id: facebookId } = fbUser;
     const fbAvatarUrl = fbUser.picture?.data?.url;
 
-    if (!email) {
-      throw new BadRequestException(
-        'Email not provided by Facebook. Please use phone login.',
-      );
-    }
-
     const facebookProfile = {
       id: facebookId,
       email,
@@ -316,20 +308,29 @@ export class SocialAuthService {
       syncedAt: new Date(),
     };
 
-    let user = await this.userService.findByEmail(email);
+    // The Facebook id is the only identity Facebook proves.
+    let user = await this.userService.findByFacebookId(facebookId);
     if (user) {
       const updates: any = {
         'socialData.facebook': facebookProfile,
       };
-      if (!user.facebookId) {
-        updates.facebookId = facebookId;
-        updates.provider = AuthProvider.FACEBOOK;
-      }
       if (!user.profile?.imageUrl && fbAvatarUrl) {
         updates['profile.imageUrl'] = fbAvatarUrl;
       }
       await this.userService.update(user._id.toString(), updates);
     } else {
+      if (!email) {
+        throw new BadRequestException(
+          'Email not provided by Facebook. Please use phone login.',
+        );
+      }
+      // Facebook does not say whether the email is confirmed, so it cannot
+      // prove ownership of an existing account.
+      if (await this.userService.findByEmail(email)) {
+        throw new ConflictException(
+          'An account with this email already exists. Please log in with the method you signed up with.',
+        );
+      }
       const newUser = {
         email,
         password: generateRandomPassword(),
@@ -387,13 +388,33 @@ export class SocialAuthService {
     }
   }
 
+  /**
+   * `/me` answers for a token of any Facebook app, so first ask Facebook which
+   * app the token belongs to.
+   */
   private async verifyFacebookToken(token: string) {
+    const { appId, appSecret } = config.social.facebook;
+    if (!appId || !appSecret) return null;
     try {
-      const { data } = await axios.get(
-        `https://graph.facebook.com/me?fields=id,name,email,picture.type(large)&access_token=${token}`,
-      );
-      return data;
-    } catch (error) {
+      const debug = await axios.get('https://graph.facebook.com/debug_token', {
+        params: {
+          input_token: token,
+          access_token: `${appId}|${appSecret}`,
+        },
+      });
+      const info = debug.data?.data;
+      if (info?.is_valid !== true || String(info.app_id) !== appId) {
+        return null;
+      }
+
+      const { data } = await axios.get('https://graph.facebook.com/me', {
+        params: {
+          fields: 'id,name,email,picture.type(large)',
+          access_token: token,
+        },
+      });
+      return data?.id ? data : null;
+    } catch {
       return null;
     }
   }
