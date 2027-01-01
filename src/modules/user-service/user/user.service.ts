@@ -80,11 +80,24 @@ export class UserService {
     return user;
   }
 
-  async update(id: string, updateUserDto: UpdateUserDto) {
+  async update(
+    id: string,
+    updateUserDto: UpdateUserDto,
+    { unverifyChangedPhone = false } = {},
+  ) {
     const oldUser = await this.userModel.findById(id);
     if (!oldUser) throw new NotFoundException('User not found');
 
     const { password, ...updatePayload } = updateUserDto as any;
+
+    // A verified flag belongs to the number that received the OTP.
+    if (
+      unverifyChangedPhone &&
+      updatePayload.phoneNumber !== undefined &&
+      updatePayload.phoneNumber !== oldUser.phoneNumber
+    ) {
+      updatePayload['verification.phoneVerified'] = false;
+    }
 
     const updated = await this.userModel.findByIdAndUpdate(id, updatePayload, {
       new: true,

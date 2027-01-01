@@ -136,10 +136,9 @@ export class UserController {
       }
     }
 
-    return (await this.userService.update(
-      id,
-      updateUserDto,
-    )) as unknown as UserResponseDto;
+    return (await this.userService.update(id, updateUserDto, {
+      unverifyChangedPhone: !isAdminUser(currentUser),
+    })) as unknown as UserResponseDto;
   }
 
   @Delete(':id')
