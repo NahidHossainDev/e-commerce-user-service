@@ -33,3 +33,14 @@ export function resolveClientIp(req: Record<string, any>): string {
   }
   return req.ip ?? req.socket?.remoteAddress ?? 'unknown';
 }
+
+/**
+ * Client IP for per-IP business caps (e.g. daily orders). Returns undefined when
+ * INTERNAL_PROXY_SECRET is unset: req.ip is then the storefront server's, shared
+ * by every customer, so capping on it would block everyone.
+ */
+export function resolveCapIp(req: Record<string, any>): string | undefined {
+  if (!process.env.INTERNAL_PROXY_SECRET) return undefined;
+  const ip = resolveClientIp(req);
+  return ip === 'unknown' ? undefined : ip;
+}

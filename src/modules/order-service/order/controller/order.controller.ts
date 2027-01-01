@@ -12,6 +12,7 @@ import {
 import type { Request } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from 'src/common/decorators';
+import { resolveCapIp } from 'src/common/guards/client-ip-throttler.guard';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
 import { UserDocument } from 'src/modules/user-service/user/user.schema';
 import {
@@ -38,7 +39,7 @@ export class OrderController {
     @Req() req: Request,
   ) {
     return this.orderService.checkout(user._id?.toString(), dto, {
-      ip: req.ip,
+      ip: resolveCapIp(req),
       userAgent: req.headers['user-agent'],
     });
   }
