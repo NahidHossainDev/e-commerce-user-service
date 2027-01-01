@@ -10,6 +10,7 @@ import { config } from 'src/config';
 import {
   AccountStatus,
   AuthProvider,
+  UserDocument,
 } from 'src/modules/user-service/user/user.schema';
 import { UserService } from 'src/modules/user-service/user/user.service';
 import { FacebookLoginDto, GoogleLoginDto } from '../dto/social-auth.dto';
@@ -192,7 +193,7 @@ export class SocialAuthService {
       if (!user.googleId) {
         updates.googleId = googleId;
         updates.provider = AuthProvider.GOOGLE;
-        updates.verification = { ...user.verification, emailVerified: true };
+        updates.verification = this.withEmailVerified(user.verification);
       }
       if (!user.profile?.imageUrl && picture) {
         updates['profile.imageUrl'] = picture;
@@ -309,7 +310,7 @@ export class SocialAuthService {
       if (!user.facebookId) {
         updates.facebookId = facebookId;
         updates.provider = AuthProvider.FACEBOOK;
-        updates.verification = { ...user.verification, emailVerified: true };
+        updates.verification = this.withEmailVerified(user.verification);
       }
       if (!user.profile?.imageUrl && fbAvatarUrl) {
         updates['profile.imageUrl'] = fbAvatarUrl;
@@ -339,6 +340,17 @@ export class SocialAuthService {
     }
 
     return this.authService.issueTokens(user);
+  }
+
+  /**
+   * Spreading the Mongoose subdocument would carry its internal keys ($__, _doc)
+   * and make the update write back the old values.
+   */
+  private withEmailVerified(verification: UserDocument['verification']) {
+    const subdoc = verification as UserDocument['verification'] & {
+      toObject?: () => UserDocument['verification'];
+    };
+    return { ...(subdoc?.toObject?.() ?? subdoc), emailVerified: true };
   }
 
   private async verifyGoogleToken(token: string) {
