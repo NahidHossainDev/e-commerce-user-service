@@ -6,6 +6,7 @@ import {
   Param,
   Patch,
   Post,
+  BadRequestException,
   ForbiddenException,
   Query,
   UseGuards,
@@ -90,7 +91,7 @@ export class UserController {
   @Patch(':id')
   @ApiOperation({
     summary:
-      'Update a user by ID. Customers may only update their own email, phoneNumber and profile.',
+      'Update a user by ID. Customers may only update their own phoneNumber and profile; their email cannot be changed.',
   })
   @ApiWrappedResponse({
     status: 200,
@@ -105,10 +106,20 @@ export class UserController {
     assertSelfOrAdmin(currentUser, id);
 
     if (!isAdminUser(currentUser)) {
-      // Self-service: drop every privileged field.
+      // Self-service: drop every privileged field. The email is a login
+      // identity and there is no flow to verify a new one, so it is never
+      // written; sending the current one back is allowed.
       const { email, phoneNumber, profile } = updateUserDto;
+      if (email !== undefined) {
+        const target = await this.userService.findOne(id);
+        if (
+          (email ?? '').toLowerCase() !== (target.email ?? '').toLowerCase()
+        ) {
+          throw new BadRequestException('Email cannot be changed');
+        }
+      }
       updateUserDto = Object.fromEntries(
-        Object.entries({ email, phoneNumber, profile }).filter(
+        Object.entries({ phoneNumber, profile }).filter(
           ([, v]) => v !== undefined,
         ),
       ) as UpdateUserDto;
